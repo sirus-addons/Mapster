@@ -19,7 +19,7 @@ local defaults = {
 		},
 		x = 0,
 		y = 0,
-		points = "CENTER",
+		point = "CENTER",
 		scale = 0.75,
 		poiScale = 0.8,
 		ejScale = 0.8,
@@ -60,12 +60,6 @@ local db = setmetatable({}, {
 	end
 })
 
-local format = string.format
-
-local wmfOnShow, wmfStartMoving, wmfStopMoving, dropdownScaleFix
-local questObjDropDownInit, questObjDropDownUpdate
-local wmfOnHide
-
 function Mapster:OnInitialize()
 	self.db = LibStub("AceDB-3.0"):New("MapsterDB", defaults, true)
 	db_ = self.db.profile
@@ -74,728 +68,352 @@ function Mapster:OnInitialize()
 	self.db.RegisterCallback(self, "OnProfileCopied", "Refresh")
 	self.db.RegisterCallback(self, "OnProfileReset", "Refresh")
 
-	self.elementsToHide = {}
+	self.miniMap = db_.miniMap
 
 	self:SetupOptions()
 end
 
-local realZone
-function Mapster:OnEnable()
-	local advanced, mini = GetCVarBool("advancedWorldMap"), GetCVarBool("miniWorldMap")
-	SetCVar("miniWorldMap", nil)
-	SetCVar("advancedWorldMap", nil)
-	InterfaceOptionsObjectivesPanelAdvancedWorldMap:Disable()
-	InterfaceOptionsObjectivesPanelAdvancedWorldMapText:SetTextColor(0.5,0.5,0.5)
-	-- restore map to its vanilla state
-	if mini then
-		WorldMap_ToggleSizeUp()
-	end
-	if advanced then
-		WorldMapFrame_ToggleAdvanced()
-	end
-
-	self:SetupMapButton()
-
-	LibWindow.RegisterConfig(WorldMapFrame, db)
-
-	local vis = WorldMapFrame:IsVisible()
-	if vis then
-		HideUIPanel(WorldMapFrame)
-	end
-
-	UIPanelWindows["WorldMapFrame"] = nil
-	WorldMapFrame:SetAttribute("UIPanelLayout-enabled", false)
-	WorldMapFrame:SetAttribute("UIPanelLayout-defined", true)
-	WorldMapFrame:HookScript("OnShow", wmfOnShow)
-	WorldMapFrame:HookScript("OnHide", wmfOnHide)
-	BlackoutWorld:Hide()
-	WorldMapTitleButton:Hide()
-
-	WorldMapFrame:SetScript("OnKeyDown", nil)
-
-	WorldMapFrame:SetMovable(true)
-	WorldMapFrame:RegisterForDrag("LeftButton")
-	WorldMapFrame:SetScript("OnDragStart", wmfStartMoving)
-	WorldMapFrame:SetScript("OnDragStop", wmfStopMoving)
-
-	WorldMapFrame:SetParent(UIParent)
-	WorldMapFrame:SetToplevel(true)
-	WorldMapFrame:SetWidth(1024)
-	WorldMapFrame:SetHeight(768)
-	WorldMapFrame:SetClampedToScreen(false)
-
-	WorldMapContinentDropDownButton:HookScript("OnClick", dropdownScaleFix)
-	WorldMapZoneDropDownButton:HookScript("OnClick", dropdownScaleFix)
-	WorldMapZoneMinimapDropDownButton:HookScript("OnClick", dropdownScaleFix)
-
-	WorldMapFrameSizeDownButton:SetScript("OnClick", function() Mapster:ToggleMapSize() end)
-	WorldMapFrameSizeUpButton:SetScript("OnClick", function() Mapster:ToggleMapSize() end)
-	
-	-- Hide Quest Objectives CheckBox and replace it with a DropDown
-	WorldMapQuestShowObjectives:Hide()
-	WorldMapQuestShowObjectives:SetChecked(db.questObjectives ~= 0)
-	WorldMapQuestShowObjectives_Toggle()
-	local questObj = CreateFrame("Frame", "MapsterQuestObjectivesDropDown", WorldMapFrame, "UIDropDownMenuTemplate")
-	questObj:SetPoint("BOTTOMRIGHT", "WorldMapPositioningGuide", "BOTTOMRIGHT", -5, -2)
-	
-	local text = questObj:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	text:SetText(L["Quest Objectives"])
-	text:SetPoint("RIGHT", questObj, "LEFT", 5, 3)
-	-- Init DropDown
-	UIDropDownMenu_Initialize(questObj, questObjDropDownInit)
-	UIDropDownMenu_SetWidth(questObj, 150)
-	questObjDropDownUpdate()
-
-	hooksecurefunc(WorldMapTooltip, "Show", function(self)
-		self:SetFrameStrata("TOOLTIP")
-	end)
-
-	tinsert(UISpecialFrames, "WorldMapFrame")
-
-	self:RegisterEvent("ZONE_CHANGED_NEW_AREA")
-	self:RegisterEvent("PLAYER_REGEN_DISABLED")
-	self:RegisterEvent("PLAYER_REGEN_ENABLED")
-
-	if db.miniMap then
-		self:SizeDown()
-	end
-	self.miniMap = db.miniMap
-
-	self:SetPosition()
-	self:SetAlpha()
-	self:SetArrow()
-	self:UpdateBorderVisibility()
-	self:UpdateMouseInteractivity()
-
-	self:SecureHook("WorldMapFrame_DisplayQuestPOI")
-	self:SecureHook("WorldMapFrame_DisplayQuests")
-	self:SecureHook("WorldMapFrame_SetPOIMaxBounds")
-	self:SecureHook("WorldMapLevelDropDown_Update", "UpdateMapElements")
-	WorldMapFrame_SetPOIMaxBounds()
-	self:SecureHook("EncounterJournal_AddMapButtons")
-	self:RawHook("WorldMapFrame_ToggleWindowSize", "ToggleMapSize", true)
-
-	if vis then
-		ShowUIPanel(WorldMapFrame)
-	end
-end
-
-local blobWasVisible, blobNewScale
-local blobHideFunc = function() blobWasVisible = nil end
-local blobShowFunc = function() blobWasVisible = true end
-local blobScaleFunc = function(self, scale) blobNewScale = scale end
-
-function Mapster:PLAYER_REGEN_DISABLED()
-	blobWasVisible = WorldMapBlobFrame:IsShown()
-	blobNewScale = nil
-	WorldMapBlobFrame:SetParent(nil)
-	WorldMapBlobFrame:ClearAllPoints()
-	-- dummy position, off screen, so calculations don't go boom
-	WorldMapBlobFrame:SetPoint("TOP", UIParent, "BOTTOM")
-	WorldMapBlobFrame:Hide()
-	WorldMapBlobFrame.Hide = blobHideFunc
-	WorldMapBlobFrame.Show = blobShowFunc
-	WorldMapBlobFrame.SetScale = blobScaleFunc
-end
-
-local updateFrame = CreateFrame("Frame")
-local function restoreBlobs()
-	WorldMapBlobFrame_CalculateHitTranslations()
-	if WORLDMAP_SETTINGS.selectedQuest and not WORLDMAP_SETTINGS.selectedQuest.completed then
-		WorldMapBlobFrame:DrawQuestBlob(WORLDMAP_SETTINGS.selectedQuest.questId, true)
-	end
-	updateFrame:SetScript("OnUpdate", nil)
-end
-
-function Mapster:PLAYER_REGEN_ENABLED()
-	WorldMapBlobFrame:SetParent(WorldMapFrame)
-	WorldMapBlobFrame:ClearAllPoints()
-	WorldMapBlobFrame:SetPoint("TOPLEFT", WorldMapDetailFrame)
-	WorldMapBlobFrame.Hide = nil
-	WorldMapBlobFrame.Show = nil
-	WorldMapBlobFrame.SetScale = nil
-	if blobWasVisible then
-		WorldMapBlobFrame:Show()
-		updateFrame:SetScript("OnUpdate", restoreBlobs)
-	end
-	if blobNewScale then
-		WorldMapBlobFrame:SetScale(blobNewScale)
-		WorldMapBlobFrame.xRatio = nil
-		blobNewScale = nil
-	end
-
-	if WORLDMAP_SETTINGS.selectedQuest then
-		WorldMapBlobFrame:DrawQuestBlob(WORLDMAP_SETTINGS.selectedQuest.questId, false)
-	end
-end
-
-local WORLDMAP_POI_MIN_X = 12
-local WORLDMAP_POI_MIN_Y = -12
-local WORLDMAP_POI_MAX_X     -- changes based on current scale, see WorldMapFrame_SetPOIMaxBounds
-local WORLDMAP_POI_MAX_Y     -- changes based on current scale, see WorldMapFrame_SetPOIMaxBounds
-
-local iconRefreshFrame = CreateFrame("Frame")
-local iconRefreshPending
-local iconRefreshTries = 0
-
-local function detailMapScale()
-	local scale = WorldMapDetailFrame:GetScale()
-	if not scale or scale <= 0 then
-		scale = WORLDMAP_SETTINGS.size
-	end
-	if not scale or scale <= 0 then
-		scale = 1
-	end
-	return scale
-end
-
-function Mapster:RefreshMapIconsSoon()
-	if iconRefreshPending or iconRefreshTries >= 5 then
-		return
-	end
-	iconRefreshTries = iconRefreshTries + 1
-	iconRefreshPending = true
-	iconRefreshFrame:SetScript("OnUpdate", function(self)
-		self:SetScript("OnUpdate", nil)
-		iconRefreshPending = false
-		if not WorldMapFrame:IsShown() then
-			return
-		end
-		EncounterJournal_AddMapButtons()
-		WorldMapFrame_UpdateQuests()
-		Mapster:ShowBlobs()
-	end)
-end
-
-function Mapster:WorldMapFrame_DisplayQuestPOI(questFrame, isComplete)
-	local _, posX, posY = QuestPOIGetIconInfo(questFrame.questId)
-	if posX and posY and questFrame.poiIcon then
-		local POIscale = detailMapScale()
-		local width = WorldMapDetailFrame:GetWidth()
-		local height = WorldMapDetailFrame:GetHeight()
-		if not width or width <= 0 or not height or height <= 0 then
-			self:RefreshMapIconsSoon()
-			return
-		end
-		posX = posX * width * POIscale
-		posY = -posY * height * POIscale
-
-		-- keep outlying POIs within map borders
-		if WORLDMAP_POI_MAX_X and WORLDMAP_POI_MAX_Y then
-			if ( posY > WORLDMAP_POI_MIN_Y ) then
-				posY = WORLDMAP_POI_MIN_Y
-			elseif ( posY < WORLDMAP_POI_MAX_Y ) then
-				posY = WORLDMAP_POI_MAX_Y
-			end
-			if ( posX < WORLDMAP_POI_MIN_X ) then
-				posX = WORLDMAP_POI_MIN_X
-			elseif ( posX > WORLDMAP_POI_MAX_X ) then
-				posX = WORLDMAP_POI_MAX_X
-			end
-		end
-		questFrame.poiIcon:ClearAllPoints()
-		questFrame.poiIcon:SetPoint("CENTER", "WorldMapPOIFrame", "TOPLEFT", posX / db.poiScale, posY / db.poiScale)
-		questFrame.poiIcon:SetScale(db.poiScale)
-		local swap = QUEST_POI_SWAP_BUTTONS.WorldMapPOIFrame
-		if swap then
-			swap:SetScale(db.poiScale)
-		end
-	end
-end
-
-function Mapster:WorldMapFrame_SetPOIMaxBounds()
-	local scale = detailMapScale()
-	WORLDMAP_POI_MAX_Y = WorldMapDetailFrame:GetHeight() * -scale + 12;
-	WORLDMAP_POI_MAX_X = WorldMapDetailFrame:GetWidth() * scale + 12;
-end
-
-function Mapster:EncounterJournal_AddMapButtons()
-	local width = WorldMapDetailFrame:GetWidth()
-	local height = WorldMapDetailFrame:GetHeight()
-	if not width or width <= 0 or not height or height <= 0 or not WorldMapBossButtonFrame:GetLeft() then
-		self:RefreshMapIconsSoon()
-		return
-	end
-	iconRefreshTries = 0
-
-	local index = 1
-	local x, y, _, _, name = EJ_GetMapEncounter(index, WorldMapFrame.fromJournal)
-	while name do
-		local bossButton = _G["EJMapButton"..index]
-		if bossButton then
-			bossButton:SetScale(db.ejScale)
-			bossButton:SetPoint("CENTER", WorldMapBossButtonFrame, "BOTTOMLEFT", x * width / db.ejScale, (1 - y) * height / db.ejScale)
-		end
-		index = index + 1
-		x, y, _, _, name = EJ_GetMapEncounter(index, WorldMapFrame.fromJournal)
-	end
-end
-
-function Mapster:Refresh()
-	db_ = self.db.profile
-
-	for k,v in self:IterateModules() do
-		if self:GetModuleEnabled(k) and not v:IsEnabled() then
-			self:EnableModule(k)
-		elseif not self:GetModuleEnabled(k) and v:IsEnabled() then
-			self:DisableModule(k)
-		end
-		if type(v.Refresh) == "function" then
-			v:Refresh()
-		end
-	end
-
-	if (db.miniMap and not self.miniMap) then
-		self:SizeDown()
-	elseif (not db.miniMap and self.miniMap) then
-		self:SizeUp()
-	end
-	self.miniMap = db.miniMap
-
-	self:SetStrata()
-	self:SetAlpha()
-	self:SetArrow()
-	self:SetScale()
-	self:SetPosition()
-
-	if self.optionsButton then
-		if db.hideMapButton then
-			self.optionsButton:Hide()
-		else
-			self.optionsButton:Show()
-		end
-	end
-
-	self:UpdateBorderVisibility()
-	self:UpdateMouseInteractivity()
-	self:UpdateModuleMapsizes()
-	WorldMapFrame_UpdateQuests()
-	self:ShowBlobs()
-	EncounterJournal_AddMapButtons()
-end
-
-function Mapster:ToggleMapSize()
-	local continentID, dungeonLevel
-	local mapID = GetCurrentMapAreaID() - 1
-	if mapID < 0 then
-		continentID = GetCurrentMapContinent()
-	else
-		dungeonLevel = GetCurrentMapDungeonLevel()
-	end
-
-	self.miniMap = not self.miniMap
-	db.miniMap = self.miniMap
-	WorldMapFrame.toggling = true
-	ToggleFrame(WorldMapFrame)
-	if self.miniMap then
-		self:SizeDown()
-	else
-		self:SizeUp()
-	end
-	self:SetAlpha()
-	self:SetPosition()
-
-	-- Notify the modules about the map size change,
-	-- so they can re-anchor frames or stuff like that.
-	self:UpdateModuleMapsizes()
-
-	self:UpdateBorderVisibility()
-	self:UpdateMouseInteractivity()
-
-	WorldMapFrame.blockWorldMapUpdate = true
-	ToggleFrame(WorldMapFrame)
-	if continentID then
-		SetMapZoom(continentID)
-	else
-		SetMapByID(mapID)
-		if dungeonLevel > 0 then
-			SetDungeonMapLevel(dungeonLevel)
-		end
-	end
-	WorldMapFrame.blockWorldMapUpdate = nil
-	WorldMapFrame_UpdateMap()
-	WorldMapFrame_UpdateQuests()
-	self:ShowBlobs()
-end
-
-function Mapster:UpdateModuleMapsizes()
-	for k,v in self:IterateModules() do
-		if v:IsEnabled() and type(v.UpdateMapsize) == "function" then
-			v:UpdateMapsize(self.miniMap)
-		end
-	end
-end
-
-function Mapster:SizeUp()
-	WORLDMAP_SETTINGS.size = WORLDMAP_QUESTLIST_SIZE
-	-- adjust main frame
-	WorldMapFrame:SetWidth(1024)
-	WorldMapFrame:SetHeight(768)
-	-- adjust map frames
-	WorldMapPositioningGuide:ClearAllPoints()
-	WorldMapPositioningGuide:SetPoint("CENTER")
-	WorldMapDetailFrame:SetScale(WORLDMAP_QUESTLIST_SIZE)
-	WorldMapDetailFrame:SetPoint("TOPLEFT", WorldMapPositioningGuide, "TOP", -726, -99)
-	WorldMapButton:SetScale(WORLDMAP_QUESTLIST_SIZE)
-	WorldMapFrameAreaFrame:SetScale(WORLDMAP_QUESTLIST_SIZE)
-	WorldMapBlobFrame:SetScale(WORLDMAP_QUESTLIST_SIZE)
-	WorldMapBlobFrame.xRatio = nil		-- force hit recalculations
-	-- show big window elements
-	WorldMapZoneMinimapDropDown:Show()
-	WorldMapZoomOutButton:Show()
-	WorldMapZoneDropDown:Show()
-	WorldMapContinentDropDown:Show()
-	WorldMapQuestScrollFrame:Show()
-	WorldMapQuestDetailScrollFrame:Show()
-	WorldMapQuestRewardScrollFrame:Show()
-	WorldMapFrameSizeDownButton:Show()
-	-- hide small window elements
-	WorldMapFrameMiniBorderLeft:Hide()
-	WorldMapFrameMiniBorderRight:Hide()
-	WorldMapFrameSizeUpButton:Hide()
-	-- floor dropdown
-	WorldMapLevelDropDown:SetPoint("TOPRIGHT", WorldMapPositioningGuide, "TOPRIGHT", -50, -35)
-	WorldMapLevelDropDown.header:Show()
-	-- tiny adjustments
-	WorldMapFrameCloseButton:SetPoint("TOPRIGHT", WorldMapPositioningGuide, 4, 4)
-	WorldMapFrameSizeDownButton:SetPoint("TOPRIGHT", WorldMapPositioningGuide, -16, 4)
-	WorldMapTrackQuest:SetPoint("BOTTOMLEFT", WorldMapPositioningGuide, "BOTTOMLEFT", 16, 4)
-	WorldMapFrameTitle:ClearAllPoints()
-	WorldMapFrameTitle:SetPoint("CENTER", 0, 372)
-
-	MapsterQuestObjectivesDropDown:Show()
-
-	WorldMapFrame_SetPOIMaxBounds()
-	--WorldMapQuestShowObjectives_AdjustPosition()
-	self:WorldMapFrame_DisplayQuests()
-
-	self.optionsButton:SetPoint("TOPRIGHT", WorldMapPositioningGuide, "TOPRIGHT", -43, -2)
-end
-
-function Mapster:SizeDown()
-	WORLDMAP_SETTINGS.size = WORLDMAP_WINDOWED_SIZE
-	-- adjust main frame
-	WorldMapFrame:SetWidth(623)
-	WorldMapFrame:SetHeight(437)
-	-- adjust map frames
-	WorldMapPositioningGuide:ClearAllPoints()
-	WorldMapPositioningGuide:SetAllPoints()
-	WorldMapDetailFrame:SetScale(WORLDMAP_WINDOWED_SIZE)
-	WorldMapButton:SetScale(WORLDMAP_WINDOWED_SIZE)
-	WorldMapFrameAreaFrame:SetScale(WORLDMAP_WINDOWED_SIZE)
-	WorldMapBlobFrame:SetScale(WORLDMAP_WINDOWED_SIZE)
-	WorldMapBlobFrame.xRatio = nil		-- force hit recalculations
-	WorldMapFrameMiniBorderLeft:SetPoint("TOPLEFT", 10, -14)
-	WorldMapDetailFrame:SetPoint("TOPLEFT", 37, -66)
-	-- hide big window elements
-	WorldMapZoneMinimapDropDown:Hide()
-	WorldMapZoomOutButton:Hide()
-	WorldMapZoneDropDown:Hide()
-	WorldMapContinentDropDown:Hide()
-	WorldMapLevelDropDown:Hide()
-	WorldMapLevelUpButton:Hide()
-	WorldMapLevelDownButton:Hide()
-	WorldMapQuestScrollFrame:Hide()
-	WorldMapQuestDetailScrollFrame:Hide()
-	WorldMapQuestRewardScrollFrame:Hide()
-	WorldMapFrameSizeDownButton:Hide()
-	-- show small window elements
-	WorldMapFrameMiniBorderLeft:Show()
-	WorldMapFrameMiniBorderRight:Show()
-	WorldMapFrameSizeUpButton:Show()
-	-- floor dropdown
-	WorldMapLevelDropDown:SetPoint("TOPRIGHT", WorldMapPositioningGuide, "TOPRIGHT", -441, -35)
-	WorldMapLevelDropDown:SetFrameLevel(WORLDMAP_POI_FRAMELEVEL + 2)
-	WorldMapLevelDropDown.header:Hide()
-	-- tiny adjustments
-	WorldMapFrameCloseButton:SetPoint("TOPRIGHT", WorldMapFrameMiniBorderRight, "TOPRIGHT", -44, 5)
-	WorldMapFrameSizeDownButton:SetPoint("TOPRIGHT", WorldMapFrameMiniBorderRight, "TOPRIGHT", -66, 5)
-	WorldMapTrackQuest:SetPoint("BOTTOMLEFT", WorldMapDetailFrame, "BOTTOMLeft", 2, -26)
-	WorldMapFrameTitle:ClearAllPoints()
-	WorldMapFrameTitle:SetPoint("TOP", WorldMapDetailFrame, 0, 20)
-
-	MapsterQuestObjectivesDropDown:Hide()
-
-	WorldMapFrame_SetPOIMaxBounds()
-	--WorldMapQuestShowObjectives_AdjustPosition()
-
-	self.optionsButton:SetPoint("TOPRIGHT", WorldMapFrameMiniBorderRight, "TOPRIGHT", -93, -2)
-end
-
-local function getZoneId()
-	return (GetCurrentMapZone() + GetCurrentMapContinent() * 100)
-end
-
-function Mapster:ZONE_CHANGED_NEW_AREA()
-	local curZone = getZoneId()
-	if realZone == curZone or ((curZone % 100) > 0 and (GetPlayerMapPosition("player")) ~= 0) then
-		SetMapToCurrentZone()
-		realZone = getZoneId()
-	end
-end
-
-local oldBFMOnUpdate
-function wmfOnShow(frame)
-	Mapster:SetStrata()
-	Mapster:SetScale()
-	realZone = getZoneId()
-	if BattlefieldMinimap then
-		oldBFMOnUpdate = BattlefieldMinimap:GetScript("OnUpdate")
-		BattlefieldMinimap:SetScript("OnUpdate", nil)
-	end
-
-	if WORLDMAP_SETTINGS.selectedQuest then
-		WorldMapFrame_SelectQuestFrame(WORLDMAP_SETTINGS.selectedQuest)
-	end
-	Mapster:RefreshMapIconsSoon()
-end
-
-function wmfOnHide(frame)
-	iconRefreshTries = 0
-	if not WorldMapFrame.toggling then
-		SetMapToCurrentZone()
-	end
-	if BattlefieldMinimap then
-		BattlefieldMinimap:SetScript("OnUpdate", oldBFMOnUpdate or BattlefieldMinimap_OnUpdate)
-	end
-end
-
-function wmfStartMoving(frame)
-	Mapster:HideBlobs()
-
-	frame:StartMoving()
-end
-
-function wmfStopMoving(frame)
-	frame:StopMovingOrSizing()
-	LibWindow.SavePosition(frame)
-
-	Mapster:ShowBlobs()
-end
-
-function dropdownScaleFix(self)
-	local uiScale = 1
-	local uiParentScale = UIParent:GetScale()
-	if GetCVar("useUIScale") == "1" then
-		uiScale = tonumber(GetCVar("uiscale"))
-		if uiParentScale < uiScale then
-			uiScale = uiParentScale
-		end
-	else
-		uiScale = uiParentScale
-	end
-	DropDownList1:SetScale(uiScale * db.scale)
-end
-
-function Mapster:ShowBlobs()
-	WorldMapBlobFrame_CalculateHitTranslations()
-	if WORLDMAP_SETTINGS.selectedQuest and not WORLDMAP_SETTINGS.selectedQuest.completed then
-		WorldMapBlobFrame:DrawQuestBlob(WORLDMAP_SETTINGS.selectedQuest.questId, true)
-	end
-end
-
-function Mapster:HideBlobs()
-	if WORLDMAP_SETTINGS.selectedQuest then
-		WorldMapBlobFrame:DrawQuestBlob(WORLDMAP_SETTINGS.selectedQuest.questId, false)
-	end
-end
-
-function Mapster:SetStrata()
-	WorldMapFrame:SetFrameStrata(db.strata)
-end
-
-function Mapster:SetAlpha()
-	WorldMapFrame:SetAlpha(db.alpha)
-end
-
-function Mapster:SetArrow()
-	PlayerArrowFrame:SetModelScale(db.arrowScale)
-	PlayerArrowEffectFrame:SetModelScale(db.arrowScale)
-end
-
-function Mapster:SetScale()
-	WorldMapFrame:SetScale(db.scale)
-end
-
-function Mapster:SetPosition()
-	LibWindow.RestorePosition(WorldMapFrame)
-end
-
-function Mapster:GetModuleEnabled(module)
-	return db.modules[module]
-end
-
-function Mapster:UpdateBorderVisibility()
-	if db.hideBorder then
-		Mapster.bordersVisible = false
-		if self.miniMap then
-			WorldMapFrameMiniBorderLeft:Hide()
-			WorldMapFrameMiniBorderRight:Hide()
-			--WorldMapQuestShowObjectives:SetPoint("BOTTOMRIGHT", WorldMapDetailFrame, "TOPRIGHT", -50 - WorldMapQuestShowObjectivesText:GetWidth(), 2);
-		else
-			-- TODO
-		end
-		WorldMapFrameTitle:Hide()
-		self:RegisterEvent("WORLD_MAP_UPDATE", "UpdateDetailTiles")
-		self:UpdateDetailTiles()
-		self.optionsButton:Hide()
-		if not self.hookedOnUpdate then
-			self:HookScript(WorldMapFrame, "OnUpdate", "UpdateMapElements")
-			self.hookedOnUpdate = true
-		end
-		self:UpdateMapElements()
-	else
-		Mapster.bordersVisible = true
-		if self.miniMap then
-			WorldMapFrameMiniBorderLeft:Show()
-			WorldMapFrameMiniBorderRight:Show()
-		else
-			-- TODO
-		end
-		--WorldMapQuestShowObjectives_AdjustPosition()
-		WorldMapFrameTitle:Show()
-		self:UnregisterEvent("WORLD_MAP_UPDATE")
-		self:UpdateDetailTiles()
-		if not db.hideMapButton then
-			self.optionsButton:Show()
-		end
-		if self.hookedOnUpdate then
-			self:Unhook(WorldMapFrame, "OnUpdate")
-			self.hookedOnUpdate = nil
-		end
-		self:UpdateMapElements()
-	end
-
-	for k,v in self:IterateModules() do
-		if v:IsEnabled() and type(v.BorderVisibilityChanged) == "function" then
-			v:BorderVisibilityChanged(not db.hideBorder)
-		end
-	end
-end
-
-function Mapster:UpdateMapElements()
-	local mouseOver = WorldMapFrame:IsMouseOver()
-	if self.elementsHidden and (mouseOver or not db.hideBorder) then
-		self.elementsHidden = nil
-		(self.miniMap and WorldMapFrameSizeUpButton or WorldMapFrameSizeDownButton):Show()
-		WorldMapFrameCloseButton:Show()
-		--WorldMapQuestShowObjectives:Show()
-		for _, frame in pairs(self.elementsToHide) do
-			frame:Show()
-		end
-	elseif not self.elementsHidden and not mouseOver and db.hideBorder then
-		self.elementsHidden = true
-		WorldMapFrameSizeUpButton:Hide()
-		WorldMapFrameSizeDownButton:Hide()
-		WorldMapFrameCloseButton:Hide()
-		--WorldMapQuestShowObjectives:Hide()
-		for _, frame in pairs(self.elementsToHide) do
-			frame:Hide()
-		end
-	end
-end
-
-function Mapster:UpdateMouseInteractivity()
-	if db.disableMouse then
-		WorldMapButton:EnableMouse(false)
-		WorldMapFrame:EnableMouse(false)
-	else
-		WorldMapButton:EnableMouse(true)
-		WorldMapFrame:EnableMouse(true)
-	end
-end
-
-function Mapster:RefreshQuestObjectivesDisplay()
-	WorldMapQuestShowObjectives:SetChecked(db.questObjectives ~= 0)
-	WorldMapQuestShowObjectives:GetScript("OnClick")(WorldMapQuestShowObjectives)
-end
-
-function Mapster:WorldMapFrame_DisplayQuests()
-	if WORLDMAP_SETTINGS.size == WORLDMAP_WINDOWED_SIZE then return end
-	if ObjectiveTrackerManager:CanShowPOIs(QuestObjectiveTracker) and WorldMapFrame.numQuests > 0 then
-		if db.questObjectives == 1 then
-			WorldMapFrame_SetFullMapView()
-			
-			WorldMapBlobFrame:SetScale(WORLDMAP_FULLMAP_SIZE)
-			WorldMapBlobFrame.xRatio = nil		-- force hit recalculations
-			WorldMapFrame_SetPOIMaxBounds()
-			WorldMapFrame_UpdateQuests()
-			self:ShowBlobs()
-		elseif db.questObjectives == 2 then
-			WorldMapFrame_SetQuestMapView()
-			
-			WorldMapBlobFrame:SetScale(WORLDMAP_QUESTLIST_SIZE)
-			WorldMapBlobFrame.xRatio = nil		-- force hit recalculations
-			WorldMapFrame_SetPOIMaxBounds()
-			WorldMapFrame_UpdateQuests()
-			self:ShowBlobs()
-		end
-	end
-end
-
-local function hasOverlays()
-	if Mapster:GetModuleEnabled("FogClear") then
-		return Mapster:GetModule("FogClear"):RealHasOverlays()
-	else
-		return GetNumMapOverlays() > 0
-	end
-end
-
-function Mapster:UpdateDetailTiles()
-	if db.hideBorder and GetCurrentMapZone() > 0 and hasOverlays() then
-		for i=1, NUM_WORLDMAP_DETAIL_TILES do
-			_G["WorldMapDetailTile"..i]:Hide()
-		end
-	else
-		for i=1, NUM_WORLDMAP_DETAIL_TILES do
-			_G["WorldMapDetailTile"..i]:Show()
-		end
-	end
-end
-
-function Mapster:SetModuleEnabled(module, value)
-	local old = db.modules[module]
-	db.modules[module] = value
-	if old ~= value then
-		if value then
-			self:EnableModule(module)
-		else
-			self:DisableModule(module)
-		end
-	end
-end
-
-local function questObjDropDownOnClick(button)
-	UIDropDownMenu_SetSelectedValue(MapsterQuestObjectivesDropDown, button.value)
-	db.questObjectives = button.value
-	Mapster:RefreshQuestObjectivesDisplay()
-end
-
-local questObjTexts = {
+local mapFrames = {}
+local questModes = {
 	[0] = L["Hide Completely"],
 	[1] = L["Only WorldMap Blobs"],
 	[2] = L["Blobs & Panels"],
 }
 
-function questObjDropDownInit()
-	local info = UIDropDownMenu_CreateInfo()
-	local value = db.questObjectives
+function Mapster:GetModuleEnabled(module)
+	return db.modules[module]
+end
 
-	for i=0,2 do
-		info.value = i
-		info.text = questObjTexts[i]
-		info.func = questObjDropDownOnClick
-		if ( value == i ) then
-			info.checked = 1
-			UIDropDownMenu_SetText(MapsterQuestObjectivesDropDown, info.text)
-		else
-			info.checked = nil
+function Mapster:SetModuleEnabled(module, value)
+	if db.modules[module] == value then return end
+	db.modules[module] = value
+	if value then self:EnableModule(module) else self:DisableModule(module) end
+	self:QueueMaps()
+end
+
+function Mapster:NotifyModules(method, ...)
+	for _, module in self:IterateModules() do
+		if module:IsEnabled() and module[method] then module[method](module, ...) end
+	end
+end
+
+function Mapster:QueueMaps()
+	for map in pairs(mapFrames) do
+		if map:IsShown() then self:QueueMap(map) end
+	end
+	if BattlefieldMinimap and BattlefieldMinimap:IsShown() then
+		self:NotifyModules("UpdateMap", BattlefieldMinimap)
+	end
+end
+
+local function updateMap(frame)
+	frame:SetScript("OnUpdate", nil)
+	local map = frame:GetParent()
+	if not map:IsVisible() or not Mapster:IsEnabled() then return end
+	if InCombatLockdown() and map:IsProtected() then return end
+	if map == WorldMapFrame then
+		if Mapster.layoutPending then Mapster:ApplyLayout() end
+		if not InCombatLockdown() then Mapster:UpdatePins() end
+	end
+	Mapster:NotifyModules("UpdateMap", map)
+end
+
+function Mapster:QueueMap(map)
+	local frame = mapFrames[map]
+	if frame then frame:SetScript("OnUpdate", updateMap) end
+end
+
+function Mapster:ScheduleLayout()
+	self.layoutPending = true
+	self:QueueMap(WorldMapFrame)
+end
+
+local function setPinScale(pin, scale)
+	if not pin.SetScalingLimits or not pin.ApplyCurrentScale then return end
+	local original = Mapster.pinSizes[pin]
+	if not original or pin.startScale ~= original.appliedStart or pin.endScale ~= original.appliedEnd then
+		original = { factor = pin.scaleFactor, start = pin.startScale, finish = pin.endScale }
+		Mapster.pinSizes[pin] = original
+	end
+	if scale == 1 then
+		pin:SetScalingLimits(original.factor, original.start, original.finish)
+		Mapster.pinSizes[pin] = nil
+	else
+		pin:SetScalingLimits(original.factor or 1, (original.start or 1) * scale, (original.finish or 1) * scale)
+		original.appliedStart, original.appliedEnd = pin.startScale, pin.endScale
+	end
+	pin:ApplyCurrentScale()
+end
+
+function Mapster:UpdatePins()
+	local map = WorldMapFrame
+	for pin in map:EnumeratePinsByTemplate("GroupMembersPinTemplate") do
+		local provider = pin.dataProvider
+		if provider and provider.SetUnitPinSize then
+			local sizes = provider:GetUnitPinSizesTable()
+			if not self.playerSizes[provider] then self.playerSizes[provider] = sizes.player end
+			local size = self.playerSizes[provider] * db.arrowScale
+			if sizes.player ~= size then provider:SetUnitPinSize("player", size) end
 		end
+	end
+	for pin in map:EnumeratePinsByTemplate("EncounterJournalPinTemplate") do
+		setPinScale(pin, db.ejScale)
+	end
+	for _, template in ipairs({"QuestPinTemplate", "QuestBlobPinTemplate"}) do
+		for pin in map:EnumeratePinsByTemplate(template) do
+			if template == "QuestPinTemplate" then setPinScale(pin, db.poiScale) end
+			if db.questObjectives == 0 then
+				if pin:IsShown() then
+					self.hiddenPins[pin] = true
+					pin:Hide()
+				end
+			elseif self.hiddenPins[pin] then
+				self.hiddenPins[pin] = nil
+				pin:Show()
+			end
+		end
+	end
+end
+
+function Mapster:SetQuestMode(mode)
+	db.questObjectives = mode
+	self.adjustPanel = true
+	self:ScheduleLayout()
+end
+
+local function selectMode(button)
+	Mapster:SetQuestMode(button.value)
+end
+
+local function initializeModes()
+	for i = 0, 2 do
+		local info = UIDropDownMenu_CreateInfo()
+		info.value, info.text, info.func = i, questModes[i], selectMode
+		info.checked = i == db.questObjectives
 		UIDropDownMenu_AddButton(info)
 	end
 end
 
-function questObjDropDownUpdate()
-	UIDropDownMenu_SetSelectedValue(MapsterQuestObjectivesDropDown, db.questObjectives)
-	UIDropDownMenu_SetText(MapsterQuestObjectivesDropDown,questObjTexts[db.questObjectives])
+local function liftControl(control, strata, level)
+	if control and control:GetFrameStrata() == strata and control:GetFrameLevel() < level
+		and not (InCombatLockdown() and control:IsProtected()) then
+		control:SetFrameLevel(level)
+	end
+end
+
+local mapControls = {}
+
+function Mapster:RegisterMapControl(control)
+	mapControls[control] = true
+	self.controlsChanged = true
+end
+
+local function updateControlLevels(map)
+	local border = map.BorderFrame
+	local level = math.max(map:GetFrameLevel(), map.ScrollContainer:GetFrameLevel()) + 2
+	local strata = map:GetFrameStrata()
+	liftControl(border.CloseButton, strata, level)
+	liftControl(border.MaximizeMinimizeFrame, strata, level)
+	liftControl(border.Tutorial, strata, level)
+	for control in pairs(mapControls) do liftControl(control, strata, level) end
+	Mapster.controlsChanged = nil
+	if map.overlayFrames then
+		for _, overlay in ipairs(map.overlayFrames) do
+			if overlay:IsMouseEnabled() then liftControl(overlay, strata, level) end
+		end
+	end
+end
+
+function Mapster:UpdateControls()
+	local map = WorldMapFrame
+	local hidden = db.hideBorder and not map:IsMouseOver()
+	if hidden == self.elementsHidden then return end
+	self.elementsHidden = hidden
+	local alpha = hidden and 0 or 1
+	map.BorderFrame:SetAlpha(alpha)
+	if map.BorderFrame.Bg then map.BorderFrame.Bg:SetAlpha(alpha) end
+	if map.NavBar then map.NavBar:SetAlpha(alpha) end
+	self.optionsButton:SetShown(not hidden and not db.hideMapButton)
+	self.selector:SetShown(not hidden)
+	self.drag:SetShown(not hidden)
+	self:NotifyModules("BorderVisibilityChanged", not hidden)
+end
+
+function Mapster:ApplyLayout()
+	local map = WorldMapFrame
+	if InCombatLockdown() or self.moving or self.scaling then return end
+	self.layoutPending = nil
+	local mini = map:IsMinimized()
+	if self.lastMode ~= nil and self.lastMode ~= mini then db_.miniMap = mini end
+	self.lastMode, self.miniMap = mini, mini
+	self.bordersVisible = not db.hideBorder
+	map:SetFrameStrata(db.strata)
+	updateControlLevels(map)
+	map:SetMovable(true)
+	map:SetClampedToScreen(true)
+	if map.BlackoutFrame then map.BlackoutFrame:Hide() end
+	if PlayerMovementFrameFader then
+		PlayerMovementFrameFader.RemoveFrame(map)
+		PlayerMovementFrameFader.AddDeferredFrame(map, db.alpha * .5, db.alpha, .5, function()
+			return GetCVarBool("mapFade") and not map:IsMouseOver()
+		end)
+	end
+	map:SetAlpha(db.alpha)
+	map:EnableMouse(not db.disableMouse)
+	map.ScrollContainer:EnableMouse(not db.disableMouse)
+	map.ScrollContainer:EnableMouseWheel(not db.disableMouse)
+	if self.adjustPanel and map:IsMinimized() and map.SetQuestLogPanelShown then
+		self.adjustPanel = nil
+		map:SetQuestLogPanelShown(db.questObjectives == 2)
+		map:UpdateSpacerFrameAnchoring()
+		map.SidePanelToggle:Refresh()
+	end
+	LibWindow.RestorePosition(map)
+	UIDropDownMenu_SetSelectedValue(self.selector, db.questObjectives)
+	UIDropDownMenu_SetText(self.selector, questModes[db.questObjectives])
+	self.elementsHidden = nil
+	self:UpdateControls()
+	self:NotifyModules("UpdateMapsize", self.miniMap)
+end
+
+local function startMoving()
+	if InCombatLockdown() or Mapster.scaling then return end
+	Mapster.moving = true
+	WorldMapFrame:StartMoving()
+end
+
+local function stopMoving()
+	if not Mapster.moving then return end
+	Mapster.moving = nil
+	WorldMapFrame:StopMovingOrSizing()
+	LibWindow.SavePosition(WorldMapFrame)
+	Mapster:ScheduleLayout()
+end
+
+function Mapster:SetupWorldMap(map)
+	LibWindow.RegisterConfig(map, db)
+	self:SetupMapButton()
+	local drag = CreateFrame("Frame", nil, map)
+	self.drag = drag
+	drag:SetPoint("TOPLEFT", map, "TOPLEFT", 90, 0)
+	drag:SetPoint("TOPRIGHT", map, "TOPRIGHT", -170, 0)
+	drag:SetHeight(22)
+	drag:SetFrameLevel(map.BorderFrame:GetFrameLevel() + 5)
+	drag:EnableMouse(true)
+	drag:RegisterForDrag("LeftButton")
+	drag:SetScript("OnDragStart", startMoving)
+	drag:SetScript("OnDragStop", stopMoving)
+	drag:SetScript("OnHide", stopMoving)
+	local selector = CreateFrame("Frame", "MapsterQuestObjectivesDropDown", map, "UIDropDownMenuTemplate")
+	self.selector = selector
+	selector:SetPoint("BOTTOMRIGHT", map.ScrollContainer, "BOTTOMRIGHT", -20, 0)
+	selector:SetFrameLevel(map.ScrollContainer:GetFrameLevel() + 20)
+	UIDropDownMenu_Initialize(selector, initializeModes)
+	UIDropDownMenu_SetWidth(selector, 150)
+	for _, method in ipairs({"SynchronizeDisplayState", "SetDisplayState", "UpdateMaximizedSize"}) do
+		hooksecurefunc(map, method, function() self:ScheduleLayout() end)
+	end
+	for _, method in ipairs({"HandleUserActionToggleQuestLog", "HandleUserActionOpenQuestLog", "HandleUserActionToggleSidePanel"}) do
+		if map[method] then
+			hooksecurefunc(map, method, function() self.adjustPanel = nil end)
+		end
+	end
+	self:RegisterMapControl(drag)
+	self:RegisterMapControl(self.optionsButton)
+	self:RegisterMapControl(selector)
+	local lastLevel, lastScrollLevel
+	map:HookScript("OnShow", function() lastLevel = nil end)
+	map:HookScript("OnUpdate", function()
+		if not self:IsEnabled() then return end
+		local level, scrollLevel = map:GetFrameLevel(), map.ScrollContainer:GetFrameLevel()
+		if level ~= lastLevel or scrollLevel ~= lastScrollLevel or self.controlsChanged then
+			lastLevel, lastScrollLevel = level, scrollLevel
+			updateControlLevels(map)
+		end
+		if not self.layoutPending and not InCombatLockdown() then
+			self:UpdateControls()
+		end
+	end)
+	self:ScheduleLayout()
+end
+
+function Mapster:AttachMap(map)
+	if not map or mapFrames[map] or not map.EnumeratePinsByTemplate then return end
+	mapFrames[map] = CreateFrame("Frame", nil, map)
+	if map == WorldMapFrame then self:SetupWorldMap(map) end
+	local function queue() self:QueueMap(map) end
+	for _, method in ipairs({"AcquirePin", "OnMapChanged", "OnCanvasScaleChanged", "OnFrameSizeChanged", "RefreshAllDataProviders"}) do
+		hooksecurefunc(map, method, queue)
+	end
+	map:HookScript("OnShow", function()
+		if map == WorldMapFrame then
+			self.pendingZone = nil
+			self.playerMap = C_Map.GetBestMapForUnit("player")
+			if db.questObjectives ~= 2 then self.adjustPanel = true end
+			self:ScheduleLayout()
+		end
+		queue()
+	end)
+	self:NotifyModules("MapAvailable", map)
+	queue()
+end
+
+function Mapster:ADDON_LOADED(event, name)
+	if name == "Blizzard_WorldMap" then
+		self:AttachMap(WorldMapFrame)
+	elseif name == "Blizzard_BattlefieldMap" then
+		self:AttachMap(BattlefieldMapFrame)
+	elseif name == "Blizzard_BattlefieldMinimap" and BattlefieldMinimap then
+		self:NotifyModules("MapAvailable", BattlefieldMinimap)
+		self:QueueMaps()
+	end
+end
+
+function Mapster:ZONE_CHANGED_NEW_AREA()
+	local target = C_Map.GetBestMapForUnit("player")
+	if not target then return end
+	local map = WorldMapFrame
+	local previous = self.pendingZone or self.playerMap
+	self.pendingZone = nil
+	if map and map:IsVisible() and previous and map:GetMapID() == previous then
+		if InCombatLockdown() then
+			self.pendingZone = previous
+		elseif previous ~= target then
+			map:SetMapID(target)
+		end
+	end
+	self.playerMap = target
+end
+
+function Mapster:PLAYER_REGEN_ENABLED()
+	if self.pendingZone then self:ZONE_CHANGED_NEW_AREA() end
+	self:ScheduleLayout()
+	self:QueueMaps()
+end
+
+function Mapster:OnEnable()
+	self:RegisterEvent("ADDON_LOADED")
+	self:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+	self:RegisterEvent("PLAYER_REGEN_ENABLED")
+	self:RegisterEvent("DISPLAY_SIZE_CHANGED", "ScheduleLayout")
+	self:RegisterEvent("UI_SCALE_CHANGED", "ScheduleLayout")
+	self.pinSizes, self.playerSizes, self.hiddenPins = {}, {}, {}
+	self:AttachMap(WorldMapFrame)
+	self:AttachMap(BattlefieldMapFrame)
+	self:ScheduleLayout()
+end
+
+function Mapster:Refresh(event)
+	db_ = self.db.profile
+	if event then self.adjustPanel = true end
+	for name, module in self:IterateModules() do
+		if self:GetModuleEnabled(name) and not module:IsEnabled() then
+			self:EnableModule(name)
+		elseif not self:GetModuleEnabled(name) and module:IsEnabled() then
+			self:DisableModule(name)
+		end
+		if module.Refresh then module:Refresh() end
+	end
+	self:ScheduleLayout()
+	self:QueueMaps()
 end

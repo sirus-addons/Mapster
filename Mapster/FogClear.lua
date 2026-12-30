@@ -9,7 +9,6 @@ local L = LibStub("AceLocale-3.0"):GetLocale("Mapster")
 local MODNAME = "FogClear"
 local FogClear = Mapster:NewModule(MODNAME, "AceHook-3.0", "AceEvent-3.0")
 
-local strlen, strsub = string.len, string.sub
 local mod, floor, ceil = math.fmod, math.floor, math.ceil
 local strlower, format = string.lower, string.format
 
@@ -1048,7 +1047,13 @@ local defaults = {
 }
 
 local function clearFogClearData()
-	for k,v in pairs(FogClear.db.global.errata) do FogClear.db.global.errata[k] = nil end
+	wipe(FogClear.db.global.errata)
+	for name, list in pairs(errata) do
+		local copy = {}
+		for key, id in pairs(list) do copy[key] = id end
+		FogClear.db.global.errata[name] = copy
+	end
+	FogClear:Refresh()
 end
 
 local options
@@ -1123,228 +1128,182 @@ function FogClear:OnInitialize()
 	Mapster:RegisterModuleOptions(MODNAME, getOptions, L["FogClear"])
 end
 
-local worldMapCache = {}
-local battleMapCache = {}
-function FogClear:OnEnable()
-	self:SecureHook("WorldMapFrame_Update", "UpdateWorldMapOverlays")
+local caches, directoryNames = {}, {}
+for name in pairs(errata) do directoryNames[strlower(name)] = name end
 
-	wipe(worldMapCache)
-	self.NUM_WORLDMAP_OVERLAYS = 0
-
-	wipe(battleMapCache)
-	self.NUM_BATTLEFIELDMAP_OVERLAYS = 0;
-
-	if not IsAddOnLoaded("Blizzard_BattlefieldMinimap") and not BattlefieldMinimap then
-		self:RegisterEvent("ADDON_LOADED", function(event, addon)
-			if addon == "Blizzard_BattlefieldMinimap" then
-				FogClear:UnregisterEvent("ADDON_LOADED")
-				FogClear:SecureHook("BattlefieldMinimap_Update", "UpdateBattlefieldMinimapOverlays")
-			end
-		end)
-	else
-		self:SecureHook("BattlefieldMinimap_Update", "UpdateBattlefieldMinimapOverlays")
-
-		if BattlefieldMinimap:IsShown() then
-			self:UpdateBattlefieldMinimapOverlays()
-		end
+local function getMapData(map)
+	if map == BattlefieldMinimap then
+		local name = GetMapInfo()
+		if name then return name, map, 256, 256 end
+		return
 	end
-
-	if WorldMapFrame:IsShown() then
-		self:UpdateWorldMapOverlays()
+	local mapID = map:GetMapID()
+	if not mapID then return end
+	local layer = map:GetCanvasContainer():GetCurrentLayerIndex()
+	local layers = C_Map.GetMapArtLayers(mapID)
+	local info = layers and layers[layer]
+	if not info or not info.tileWidth or not info.tileHeight then return end
+	local paths = C_Map.GetMapArtLayerTextures(mapID, layer)
+	local path = paths and paths[1]
+	local name = type(path) == "string" and path:gsub("\\", "/"):match("/([^/]+)/[^/]+$")
+	if not name then return end
+	for pin in map:EnumeratePinsByTemplate("MapExplorationPinTemplate") do
+		return name, pin, info.tileWidth, info.tileHeight, mapID
 	end
 end
 
+local function getOverlays(name)
+	local key = directoryNames[strlower(name)] or name
+	return FogClear.overlays[key], key
+end
+
+function FogClear:RealHasOverlays(map)
+	if not map then return false end
+	if map == BattlefieldMinimap then
+		if GetNumMapOverlays() > 0 then return true end
+	else
+		local mapID = map:GetMapID()
+		local explored = mapID and C_MapExplorationInfo.GetExploredMapTextures(mapID)
+		if explored and next(explored) then return true end
+	end
+	if not self:IsEnabled() then return false end
+	local name = getMapData(map)
+	local overlays = name and getOverlays(name)
+	return overlays and next(overlays) ~= nil
+end
+
+local function recordOverlay(key, discovered, path, width, height, x, y)
+	if not width or not height or not x or not y or width < 1 or height < 1 then return end
+	if width >= 1024 or height >= 1024 or x < 0 or y < 0 or x >= 1024 or y >= 1024 then return end
+	local code = width + height * 2^10 + x * 2^20 + y * 2^30
+	discovered[code] = true
+	if type(path) ~= "string" then return end
+	local name = path:match("([^/\\]+)$")
+	if not name or strlower(name) == "pixelfix" or code == 131200 then return end
+	local list = FogClear.overlays[key]
+	if not list then
+		list = {}
+		FogClear.overlays[key] = list
+	end
+	local lookup = strlower(name)
+	discovered[lookup] = true
+	for texture in pairs(list) do
+		if strlower(texture) == lookup then name = texture break end
+	end
+	list[name] = code
+end
+
+local function getExplored(key, mapID)
+	local discovered = {}
+	if mapID then
+		for _, info in ipairs(C_MapExplorationInfo.GetExploredMapTextures(mapID) or {}) do
+			local first = info.fileDataIDs and info.fileDataIDs[1]
+			local path = type(first) == "string" and first:match("^(.-)1$")
+			recordOverlay(key, discovered, path, info.textureWidth, info.textureHeight, info.offsetX, info.offsetY)
+		end
+	else
+		for i = 1, GetNumMapOverlays() do
+			recordOverlay(key, discovered, GetMapOverlayInfo(i))
+		end
+	end
+	return discovered
+end
+
+local function trim(cache, count)
+	for i = count + 1, #cache do cache[i]:Hide() end
+end
+
+local function textureExtent(size)
+	local length = 16
+	while length < size do length = length * 2 end
+	return size / length
+end
+
+function FogClear:UpdateMap(map)
+	local cache = caches[map] or {}
+	caches[map] = cache
+	local name, parent, tileWidth, tileHeight, mapID = getMapData(map)
+	if not name or tileWidth <= 0 or tileHeight <= 0 then
+		cache.mapID = nil
+		trim(cache, 0)
+		return
+	end
+	if mapID then
+		local artID = C_Map.GetMapArtID(mapID)
+		local layer = map:GetCanvasContainer():GetCurrentLayerIndex()
+		if cache.mapID == mapID and cache.artID == artID and cache.layer == layer and cache.pin == parent then return end
+		cache.mapID, cache.artID, cache.layer, cache.pin = mapID, artID, layer, parent
+	end
+	local _, key = getOverlays(name)
+	local discovered = getExplored(key, mapID)
+	local scale, alpha = 1, 1
+	if map == BattlefieldMinimap then
+		if not BattlefieldMinimap1 then return end
+		scale = BattlefieldMinimap1:GetWidth() / 256
+		alpha = 1 - (BattlefieldMinimapOptions and BattlefieldMinimapOptions.opacity or 0)
+	end
+	local count = 0
+	local prefix = "Interface\\WorldMap\\"..name.."\\"
+	for overlay, id in pairs(self.overlays[key] or {}) do
+		if type(overlay) == "string" and type(id) == "number" and id > 0 and not discovered[id] and not discovered[strlower(overlay)] then
+			local width, height = mod(id, 1024), mod(floor(id / 2^10), 1024)
+			local x, y = mod(floor(id / 2^20), 1024), floor(id / 2^30)
+			local columns, rows = ceil(width / tileWidth), ceil(height / tileHeight)
+			for row = 0, rows - 1 do
+				for col = 0, columns - 1 do
+					count = count + 1
+					local texture = cache[count]
+					if not texture or texture:GetParent() ~= parent then
+						if texture then texture:Hide() end
+						texture = parent:CreateTexture(nil, "BORDER")
+						cache[count] = texture
+					end
+					local w = math.min(tileWidth, width - col * tileWidth)
+					local h = math.min(tileHeight, height - row * tileHeight)
+					texture:ClearAllPoints()
+					texture:SetPoint("TOPLEFT", parent, "TOPLEFT", (x + col * tileWidth) * scale, -(y + row * tileHeight) * scale)
+					texture:SetSize(w * scale, h * scale)
+					texture:SetTexCoord(0, textureExtent(w), 0, textureExtent(h))
+					texture:SetTexture(prefix .. overlay .. (row * columns + col + 1))
+					texture:SetVertexColor(db.colorR, db.colorG, db.colorB)
+					texture:SetAlpha(db.colorA * alpha)
+					texture:Show()
+				end
+			end
+		end
+	end
+	trim(cache, count)
+	if db.debug and cache.name ~= name then
+		DEFAULT_CHAT_FRAME:AddMessage(format("Mapster: %s (%d)", name, count))
+	end
+	cache.name = name
+end
+
+function FogClear:MapAvailable(map)
+	if map == BattlefieldMinimap and BattlefieldMinimap_Update and not self.hooked then
+		self.hooked = true
+		hooksecurefunc("BattlefieldMinimap_Update", function()
+			if self:IsEnabled() and map:IsShown() then self:UpdateMap(map) end
+		end)
+	end
+end
+
+function FogClear:OnEnable()
+	self:RegisterEvent("MAP_EXPLORATION_UPDATED", "Refresh")
+	if BattlefieldMinimap then self:MapAvailable(BattlefieldMinimap) end
+	self:Refresh()
+end
+
 function FogClear:OnDisable()
-	self:UnhookAll()
-
-	-- restore built-in overlays to default
-	local tex
-	for i=1, NUM_WORLDMAP_OVERLAYS do
-		tex = _G[format("WorldMapOverlay%d", i)]
-		tex:SetVertexColor(1,1,1)
-		tex:SetAlpha(1)
-		tex:SetDrawLayer("ARTWORK")
-	end
-
-	-- hide all overlays
-	for i = 1, #worldMapCache do
-		worldMapCache[i]:Hide()
-	end
-
-	-- refresh built-in overlays
-	if WorldMapFrame:IsShown() then
-		WorldMapFrame_Update()
-	end
-
-	if BattlefieldMinimap then
-		for i = 1, BattlefieldMinimap:GetAttribute("NUM_BATTLEFIELDMAP_OVERLAYS") do
-			tex = _G[format("BattlefieldMinimapOverlay%d", i)]
-			tex:SetVertexColor(1,1,1)
-			tex:SetAlpha(1 - BattlefieldMinimapOptions.opacity)
-		end
-
-		-- hide all overlays
-		for i = 1, #battleMapCache do
-			battleMapCache[i]:Hide()
-		end
-
-		if BattlefieldMinimap:IsShown() then
-			BattlefieldMinimap_Update()
-		end
-	end
+	for _, cache in pairs(caches) do trim(cache, 0) end
+	Mapster:QueueMaps()
 end
 
 function FogClear:Refresh()
 	db = self.db.profile
 	if not self:IsEnabled() then return end
-
-	self:UpdateWorldMapOverlays()
-	self:UpdateBattlefieldMinimapOverlays()
-end
-
-function FogClear:RealHasOverlays()
-	local mapFileName = GetMapInfo()
-	if not mapFileName or not self.overlays then return false end
-
-	local overlayMap = self.overlays[mapFileName]
-	if overlayMap and next(overlayMap) then return true else return false end
-end
-
-local discoveredOverlays = {}
-local function updateOverlayTextures(frame, frameName, textureCache, scale, alphaMod)
-	local self = FogClear
-	local mapFileName, textureHeight = GetMapInfo()
-	if not mapFileName then
-		for i = 1, #textureCache do
-			textureCache[i]:Hide()
-		end
-		return
-	end
-
-	local pathPrefix = "Interface\\WorldMap\\"..mapFileName.."\\"
-	local overlayMap = self.overlays[mapFileName]
-	if not overlayMap then
-		overlayMap = {}
-	end
-
-	local numOverlays = GetNumMapOverlays()
-	local pathLen = strlen(pathPrefix) + 1
-
-	for i=1, numOverlays do
-		local texName, texWidth, texHeight, offsetX, offsetY = GetMapOverlayInfo(i)
-		texName = strsub(texName or "", pathLen)
-		local texID = texWidth + texHeight * 2^10 + offsetX * 2^20 + offsetY * 2^30
-		if texID ~= 0 and texID ~= 131200 and texName ~= "" and strlower(texName) ~= "pixelfix" then
-			discoveredOverlays[texName] = texID
-			overlayMap[texName] = texID
-		end
-	end
-
-	local textureCount = 0
-	local r, g, b, a = self.db.profile.colorR, self.db.profile.colorG, self.db.profile.colorB, self.db.profile.colorA
-
-	local numOv = #textureCache
-	for texName, texID in pairs(overlayMap) do
-		local textureName = pathPrefix .. texName
-		local textureWidth, textureHeight, offsetX, offsetY = mod(texID, 2^10), mod(floor(texID / 2^10), 2^10), mod(floor(texID / 2^20), 2^10), floor(texID / 2^30)
-		
-		local numTexturesWide = ceil(textureWidth / 256)
-		local numTexturesTall = ceil(textureHeight / 256)
-		local neededTextures = textureCount + (numTexturesWide * numTexturesTall)
-		if neededTextures > numOv then
-			for j = numOv + 1, neededTextures do
-				local texture = frame:CreateTexture(format(frameName, j), "ARTWORK")
-				tinsert(textureCache, texture)
-			end
-			numOv = neededTextures
-		end
-		local texturePixelWidth, textureFileWidth, texturePixelHeight, textureFileHeight
-		for j = 1, numTexturesTall do
-			if j < numTexturesTall then
-				texturePixelHeight = 256
-				textureFileHeight = 256
-			else
-				texturePixelHeight = mod(textureHeight, 256)
-				if texturePixelHeight == 0 then
-					texturePixelHeight = 256
-				end
-				textureFileHeight = 16
-				while textureFileHeight < texturePixelHeight do
-					textureFileHeight = textureFileHeight * 2
-				end
-			end
-			for k = 1, numTexturesWide do
-				textureCount = textureCount + 1
-				local texture = textureCache[textureCount]
-				if k < numTexturesWide then
-					texturePixelWidth = 256
-					textureFileWidth = 256
-				else
-					texturePixelWidth = mod(textureWidth, 256)
-					if texturePixelWidth == 0 then
-						texturePixelWidth = 256
-					end
-					textureFileWidth = 16
-					while textureFileWidth < texturePixelWidth do
-						textureFileWidth = textureFileWidth * 2
-					end
-				end
-				texture:SetWidth(texturePixelWidth*scale)
-				texture:SetHeight(texturePixelHeight*scale)
-				texture:SetTexCoord(0, texturePixelWidth / textureFileWidth, 0, texturePixelHeight / textureFileHeight)
-				texture:ClearAllPoints()
-				texture:SetPoint("TOPLEFT", (offsetX + (256 * (k-1))) * scale, -(offsetY + (256 * (j - 1))) * scale)
-				texture:SetTexture(format(textureName.."%d", ((j - 1) * numTexturesWide) + k))
-
-				if discoveredOverlays[texName] then
-					texture:SetVertexColor(1, 1, 1)
-					texture:SetAlpha(1 - (alphaMod or 0))
-					texture:SetDrawLayer("ARTWORK")
-				else
-					texture:SetVertexColor(r, g, b)
-					texture:SetAlpha(a * ( 1 - (alphaMod or 0)))
-					texture:SetDrawLayer("BORDER")
-					if db.debug then
-						DEFAULT_CHAT_FRAME:AddMessage(format("|cff33ff99Mapster|r: Subzone: %s in zone: %s", texName, mapFileName))
-					end
-				end
-
-				texture:Show()
-			end
-		end
-	end
-	for i = textureCount+1, numOv do
-		textureCache[i]:Hide()
-	end
-
-	wipe(discoveredOverlays)
-end
-
-
-function FogClear:UpdateWorldMapOverlays()
-	if not WorldMapFrame:IsShown() then return end
-	if NUM_WORLDMAP_OVERLAYS > self.NUM_WORLDMAP_OVERLAYS then
-		for i = self.NUM_WORLDMAP_OVERLAYS + 1, NUM_WORLDMAP_OVERLAYS do
-			tinsert(worldMapCache, i, _G[format("WorldMapOverlay%d", i)])
-		end
-		self.NUM_WORLDMAP_OVERLAYS = NUM_WORLDMAP_OVERLAYS
-	end
-	updateOverlayTextures(WorldMapDetailFrame, "MapsterWorldMapOverlay%d", worldMapCache, 1, 0)
-end
-
-function FogClear:UpdateBattlefieldMinimapOverlays()
-	if not BattlefieldMinimap or not BattlefieldMinimap:IsShown() then return end
-	local scale = BattlefieldMinimap1:GetWidth()/256
-
-	-- update battleMapCache
-	local NUM_BATTLEFIELDMAP_OVERLAYS = BattlefieldMinimap:GetAttribute("NUM_BATTLEFIELDMAP_OVERLAYS")
-	if NUM_BATTLEFIELDMAP_OVERLAYS > self.NUM_BATTLEFIELDMAP_OVERLAYS then
-		for i = self.NUM_BATTLEFIELDMAP_OVERLAYS + 1, NUM_BATTLEFIELDMAP_OVERLAYS do
-			tinsert(battleMapCache, i, _G[format("BattlefieldMinimapOverlay%d", i)])
-		end
-		self.NUM_BATTLEFIELDMAP_OVERLAYS = NUM_BATTLEFIELDMAP_OVERLAYS
-	end
-	updateOverlayTextures(BattlefieldMinimap, "MapsterBattlefieldMinimapOverlay%d", battleMapCache, scale, BattlefieldMinimapOptions.opacity)
+	for _, cache in pairs(caches) do cache.mapID = nil end
+	Mapster:QueueMaps()
 end
 
 function FogClear:GetOverlayColor()

@@ -9,24 +9,14 @@ local L = LibStub("AceLocale-3.0"):GetLocale("Mapster")
 local MODNAME = "GroupIcons"
 local GroupIcons = Mapster:NewModule(MODNAME, "AceEvent-3.0", "AceHook-3.0")
 
-local fmt = string.format
-local sub = string.sub
-local find = string.find
-
-local _G = _G
-
-local RAID_CLASS_COLORS = RAID_CLASS_COLORS
-
 local UnitClass = UnitClass
 local GetRaidRosterInfo = GetRaidRosterInfo
 local UnitAffectingCombat = UnitAffectingCombat
 local UnitIsDeadOrGhost = UnitIsDeadOrGhost
-local MapUnit_IsInactive = MapUnit_IsInactive
 
 --Artwork taken from Cartographer
 local path = "Interface\\AddOns\\Mapster\\Artwork\\"
 
-local FixUnit, FixWorldMapUnits, FixBattlefieldUnits, OnUpdate, UpdateUnitIcon
 
 local options
 local function getOptions()
@@ -61,116 +51,125 @@ function GroupIcons:OnInitialize()
 	Mapster:RegisterModuleOptions(MODNAME, getOptions, L["Group Icons"])
 end
 
-function GroupIcons:OnEnable()
-	-- Support for !Class Colors
-	if CUSTOM_CLASS_COLORS then
-		RAID_CLASS_COLORS = CUSTOM_CLASS_COLORS
-	end
+local trackers = {}
+local originals = {}
 
-	if not IsAddOnLoaded("Blizzard_BattlefieldMinimap") and not BattlefieldMinimap then
-		self:RegisterEvent("ADDON_LOADED", function(event, addon)
-			if addon == "Blizzard_BattlefieldMinimap" then
-				GroupIcons:UnregisterEvent("ADDON_LOADED")
-				FixBattlefieldUnits(true)
-				self:UnregisterEvent("ADDON_LOADED")
-			end
-		end)
-	else
-		FixBattlefieldUnits(true)
-	end
-	FixWorldMapUnits(true)
-	self:SecureHook("WorldMapUnit_Update")
+local function isInactive(unit)
+	if GetIsPVPInactive then return GetIsPVPInactive(unit, GetTime()) end
+	return PlayerIsPVPInactive and PlayerIsPVPInactive(unit)
 end
 
-function GroupIcons:OnDisable()
-	FixWorldMapUnits(false)
-	FixBattlefieldUnits(false)
-end
-
-function FixUnit(unit, state, isNormal)
-	local frame = _G[unit]
-	local icon = frame.icon
-	if state then
-		frame.elapsed = 0.5
-		frame:SetScript("OnUpdate", OnUpdate)
-		frame:SetScript("OnEvent", nil)
-		if isNormal then
-			icon:SetTexture(path .. "Normal")
-		end
-	else
-		frame.elapsed = nil
-		frame:SetScript("OnUpdate", nil)
-		frame:SetScript("OnEvent", WorldMapUnit_OnEvent)
-		icon:SetVertexColor(1, 1, 1)
-		icon:SetTexture("Interface\\WorldMap\\WorldMapPartyIcon")
-	end
-end
-
-function FixWorldMapUnits(state)
-	for i = 1, 4 do
-		FixUnit(fmt("WorldMapParty%d", i), state, true)
-	end
-	for i = 1,40 do
-		FixUnit(fmt("WorldMapRaid%d", i), state)
-	end
-end
-
-function FixBattlefieldUnits(state)
-	if BattlefieldMinimap then
-		for i = 1, 4 do
-			FixUnit(fmt("BattlefieldMinimapParty%d", i), state, true)
-		end
-		for i = 1, 40 do
-			FixUnit(fmt("BattlefieldMinimapRaid%d", i), state)
-		end
-	end
-end
-
-function OnUpdate(self, elapsed)
-	self.elapsed = self.elapsed - elapsed
-	if self.elapsed <= 0 then
-		self.elapsed = 0.5
-		UpdateUnitIcon(self.icon, self.unit)
-	end
-end
-
-local grouptex = path .. "Group%d"
-function UpdateUnitIcon(tex, unit)
-	-- sanity check
-	if not (tex and unit) then return end
-
-	-- grab the class filename
-	local _, fileName = UnitClass(unit)
-	if not fileName then return end
-
-	-- handle raid units, and set the correct subgroup texture
-	if find(unit, "raid", 1, true) then
-		local _, _, subgroup = GetRaidRosterInfo(sub(unit, 5))
-		if not subgroup then return end
-		tex:SetTexture(fmt(grouptex, subgroup))
-	end
-
-	-- color the texture
-	-- either by flash color
-	local t = RAID_CLASS_COLORS[fileName]
-	if (GetTime() % 1 < 0.5) then
+local function updateIcon(tex, unit, raid)
+	local _, class = UnitClass(unit)
+	local color = (CUSTOM_CLASS_COLORS or RAID_CLASS_COLORS)[class]
+	local subgroup = raid and select(3, GetRaidRosterInfo(tonumber(unit:sub(5))))
+	tex:SetTexture(path .. (subgroup and "Group"..subgroup or "Normal"))
+	if GetTime() % 1 < 0.5 then
 		if UnitAffectingCombat(unit) then
-			-- red flash for units in combat
 			tex:SetVertexColor(0.8, 0, 0)
+			return
 		elseif UnitIsDeadOrGhost(unit) then
-			-- dark grey flash for dead units
 			tex:SetVertexColor(0.2, 0.2, 0.2)
-		elseif PlayerIsPVPInactive(unit) then
+			return
+		elseif isInactive(unit) then
 			tex:SetVertexColor(0.5, 0.2, 0.8)
+			return
 		end
-	-- or class color
-	elseif t then
-		tex:SetVertexColor(t.r, t.g, t.b)
-	else --fallback grey, you never know what happens
+	end
+	if color then
+		tex:SetVertexColor(color.r, color.g, color.b)
+	else
 		tex:SetVertexColor(0.8, 0.8, 0.8)
 	end
 end
 
-function GroupIcons:WorldMapUnit_Update(unitFrame)
-	UpdateUnitIcon(unitFrame.icon, unitFrame.unit)
+local function updateIcons(frame, elapsed)
+	frame.elapsed = frame.elapsed + elapsed
+	if frame.elapsed < 0.1 then return end
+	frame.elapsed = 0
+	local raid = IsInRaid()
+	local count = raid and GetNumGroupMembers() or GetNumSubgroupMembers()
+	local prefix = raid and "raid" or "party"
+	local map = frame.map
+	local mapID = map.GetMapID and map:GetMapID()
+	local shown = 0
+	if mapID then
+		local pin = frame:GetParent()
+		local sizes = pin.dataProvider:GetUnitPinSizesTable()
+		local scale = map:GetCanvasScale()
+		local size = sizes[prefix] or 0
+		if size > 0 and scale > 0 then
+			for i = 1, count do
+				local unit = prefix..i
+				local position = UnitExists(unit) and not UnitIsUnit(unit, "player") and C_Map.GetPlayerMapPosition(mapID, unit)
+				if position then
+					local x, y = position:GetXY()
+					if x and y and x > 0 and y > 0 and x <= 1 and y <= 1 then
+						shown = shown + 1
+						local tex = frame.icons[shown] or frame:CreateTexture(nil, "OVERLAY")
+						frame.icons[shown] = tex
+						tex:ClearAllPoints()
+						tex:SetPoint("CENTER", frame, "TOPLEFT", frame:GetWidth() * x, -frame:GetHeight() * y)
+						tex:SetSize(size * 1.25 / scale, size * 1.25 / scale)
+						updateIcon(tex, unit, raid)
+						tex:Show()
+					end
+				end
+			end
+		end
+	elseif map == BattlefieldMinimap then
+		for i = 1, count do
+			local button = _G[(raid and "BattlefieldMinimapRaid" or "BattlefieldMinimapParty")..i]
+			local tex = button and button.icon
+			if tex and button:IsShown() then
+				if not originals[tex] then originals[tex] = {tex:GetTexture(), tex:GetVertexColor()} end
+				updateIcon(tex, prefix..i, raid)
+			end
+		end
+	end
+	for i = shown + 1, #frame.icons do frame.icons[i]:Hide() end
+end
+
+function GroupIcons:UpdateMap(map)
+	local parent
+	if map.EnumeratePinsByTemplate then
+		for pin in map:EnumeratePinsByTemplate("GroupMembersPinTemplate") do
+			if pin.dataProvider then parent = pin break end
+		end
+	elseif map == BattlefieldMinimap then
+		parent = map
+	end
+	if not parent then return end
+	local tracker = trackers[map]
+	if not tracker then
+		tracker = CreateFrame("Frame", nil, parent)
+		tracker.map, tracker.icons = map, {}
+		tracker:SetAllPoints(parent)
+		tracker:SetScript("OnUpdate", updateIcons)
+		trackers[map] = tracker
+	elseif tracker:GetParent() ~= parent then
+		tracker:SetParent(parent)
+		tracker:ClearAllPoints()
+		tracker:SetAllPoints(parent)
+	end
+	tracker.elapsed = 1
+	tracker:Show()
+end
+
+function GroupIcons:MapAvailable(map)
+	if map == BattlefieldMinimap then self:UpdateMap(map) end
+end
+
+function GroupIcons:OnEnable()
+	if BattlefieldMinimap then self:UpdateMap(BattlefieldMinimap) end
+	Mapster:QueueMaps()
+end
+
+function GroupIcons:OnDisable()
+	for _, tracker in pairs(trackers) do tracker:Hide() end
+	for tex, state in pairs(originals) do
+		tex:SetTexture(state[1])
+		tex:SetVertexColor(state[2], state[3], state[4])
+	end
+	wipe(originals)
 end

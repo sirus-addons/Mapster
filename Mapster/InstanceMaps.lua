@@ -10,125 +10,16 @@ local MODNAME = "InstanceMaps"
 local Maps = Mapster:NewModule(MODNAME, "AceHook-3.0")
 
 local AceGUI = LibStub("AceGUI-3.0")
-local LBZ = LibStub("LibBabble-Zone-3.0", true)
-local BZ = LBZ and LBZ:GetLookupTable() or setmetatable({}, {__index = function(t,k) return k end})
-
--- Data mostly from http://www.wowwiki.com/API_SetMapByID
 local data = {
-	-- Northrend Instances
-	instances = {
-		classic = {
-			["Ragefire Chasm"] = 680,
-			["Zul'Farrak"] = 686,
-			["The Temple of Atal'Hakkar"] = 687,
-			["Blackfathom Deeps"] = 688,
-			["The Stockade"] = 690,
-			["Gnomeregan"] = 691,
-			["Uldaman"] = 692,
-			["Dire Maul"] = 699,
-			["Blackrock Depths"] = 704,
-			["Blackrock Spire"] = 721,
-			["Wailing Caverns"] = 749,
-			["Maraudon"] = 750,
-			["The Deadmines"] = 756,
-			["Razorfen Downs"] = 760,
-			["Razorfen Kraul"] = 761,
-		--	["Scarlet Halls"] = 871,
-			["Scarlet Monastery"] = 874,
-			["Scholomance"] = 898,
-			["Shadowfang Keep"] = 764,
-			["Stratholme"] = 765,
-		},
-		bc = {
-			["The Shattered Halls"] = 710,
-			["Auchenai Crypts"] = 722,
-			["Sethekk Halls"] = 723,
-			["Shadow Labyrinth"] = 724,
-			["The Blood Furnace"] = 725,
-			["The Underbog"] = 726,
-			["The Steamvault"] = 727,
-			["The Slave Pens"] = 728,
-			["The Botanica"] = 729,
-			["The Mechanar"] = 730,
-			["The Arcatraz"] = 731,
-			["Mana-Tombs"] = 732,
-			["The Black Morass"] = 733,
-			["Old Hillsbrad Foothills"] = 734,
-			["Hellfire Ramparts"] = 797,
-			["Magisters' Terrace"] = 798,
-		},
-		wrath = {
-			["The Nexus"] = 520,
-			["The Culling of Stratholme"] = 521,
-			["Ahn'kahet: The Old Kingdom"] = 522,
-			["Utgarde Keep"] = 523,
-			["Utgarde Pinnacle"] = 524,
-			["Halls of Lightning"] = 525,
-			["Halls of Stone"] = 526,
-			["The Oculus"] = 528,
-			["Gundrak"] = 530,
-			["Azjol-Nerub"] = 533,
-			["Drak'Tharon Keep"] = 534,
-			["The Violet Hold"] = 536,
-			["Trial of the Champion"] = 542,
-			["The Forge of Souls"] = 601,
-			["Pit of Saron"] = 602,
-			["Halls of Reflection"] = 603,
-		},
-	},
-	-- Northrend Raids
-	raids = {
-		classic = {
-			["Molten Core"] = 696,
-			["Blackwing Lair"] = 755,
-			["Ruins of Ahn'Qiraj"] = 717,
-			["Ahn'Qiraj"] = 766,
-		},
-		bc = {
-			["Hyjal Summit"] = 775,
-			["Gruul's Lair"] = 776,
-			["Magtheridon's Lair"] = 779,
-			["Serpentshrine Cavern"] = 780,
-			["The Eye"] = 782,
-			["Sunwell Plateau"] = 789,
-			["Black Temple"] = 796,
-			["Karazhan"] = 799,
-		},
-		wrath = {
-			["The Eye of Eternity"] = 527,
-			["Ulduar"] = 529,
-			["The Obsidian Sanctum"] = 531,
-			["Vault of Archavon"] = 532,
-			["Naxxramas"] = 535,
-			["Trial of the Crusader"] = 543,
-			["Icecrown Citadel"] = 604,
-			["The Ruby Sanctum"] = 609,
-			["Onyxia's Lair"] = 718,
-		},
-	},
-	bgs = {
-		all = {
-			["Alterac Valley"] = 401,
-			["Warsong Gulch"] = 443,
-			["Arathi Basin"] = 461,
-			["Eye of the Storm"] = 482,
-			["Strand of the Ancients"] = 512,
-			["Isle of Conquest"] = 540,
-		--	["Twin Peaks"] = 626,
-		--	["The Battle for Gilneas"] = 736,
-		--	["Temple of Kotmogu"] = 856,
-		--	["Silvershard Mines"] = 860,
-		},
-	}
+	["instances|classic"] = {680, 687, 749, 871, 873, 874, 875, 876, 879, 880, 882, 884, 886, 887, 888, 889, 890, 891, 892, 938, 939, 940},
+	["instances|bc"] = {722, 833, 834, 835, 836, 837, 838, 839, 840, 841, 842, 843, 844, 845, 848, 849},
+	["instances|wrath"] = {520, 521, 522, 523, 524, 525, 526, 528, 530, 533, 534, 536, 542, 601, 602, 603},
+	["raids|classic"] = {877, 881, 885, 893, 964},
+	["raids|bc"] = {846, 847, 861, 862, 863, 864, 865, 866, 867},
+	["raids|wrath"] = {527, 529, 531, 532, 535, 543, 604, 609, 718},
+	["bgs|all"] = {401, 443, 461, 482, 512, 540, 860, 915, 916, 932, 957},
+	["instances|sirus"] = {917, 924, 931, 954, 990},
 }
-
---[[
-local db
-local defaults = {
-	profile = {
-	}
-}
-]]
 
 local options
 local function getOptions()
@@ -157,190 +48,171 @@ local function getOptions()
 	return options
 end
 
-local zoomOverride
+local categories = {
+	{"instances|classic", L["Classic Instances"]},
+	{"raids|classic", L["Classic Raids"]},
+	{"instances|bc", L["Burning Crusade Instances"]},
+	{"raids|bc", L["Burning Crusade Raids"]},
+	{"instances|wrath", L["Wrath Instances"]},
+	{"raids|wrath", L["Wrath Raids"]},
+	{"instances|sirus", L["Instance Maps"].." (Sirus)"},
+	{"bgs|all", L["Battlegrounds"]},
+}
 
 function Maps:OnInitialize()
-	--[[
-	self.db = Mapster.db:RegisterNamespace(MODNAME, defaults)
-	db = self.db.profile
-	]]
-
 	self:SetEnabledState(Mapster:GetModuleEnabled(MODNAME))
 	Mapster:RegisterModuleOptions(MODNAME, getOptions, L["Instance Maps"])
+end
 
-	self.zone_names = {}
-	self.zone_data = {}
+local function sortNames(entries)
+	local order = {}
+	for id in pairs(entries) do order[#order+1] = id end
+	table.sort(order, function(a, b) return entries[a] < entries[b] end)
+	return order
+end
 
-	for category, catdata in pairs(data) do
-		for subcat, subdata in pairs(catdata) do
-			local name_data = {}
-			local key = format("%s|%s", category, subcat)
-			self.zone_names[key], self.zone_data[key] = {}, {}
-			for name, id in pairs(subdata) do
-				local zonename = BZ[name] --GetMapNameByID(id)
-				if not zonename then
-					zonename = name .. "*" -- mark them, so they can be found and fixed!
+function Maps:BuildLists()
+	local groups, zones, parents = {}, {}, {}
+	local areas, continents = {}, { [13] = true, [14] = true, [466] = true, [485] = true }
+	for _, id in ipairs(GetAreaMaps()) do
+		local info = C_Map.GetMapInfo(id)
+		if info and info.mapType == 2 then
+			continents[id] = true
+		elseif info and info.mapType == 3 then
+			areas[id] = info
+		end
+	end
+	for id in pairs(continents) do
+		local info = C_Map.GetMapInfo(id)
+		if info and info.mapType == 2 and info.name and info.name ~= "" then
+			groups[id], zones[id] = info.name, {}
+			for _, zone in ipairs(C_Map.GetMapChildrenInfo(id, 3, true) or {}) do
+				if zone.mapID and zone.mapType == 3 and zone.name and zone.name ~= "" then
+					zones[id][zone.mapID], parents[zone.mapID] = zone.name, id
 				end
-				tinsert(self.zone_names[key], zonename)
-				name_data[zonename] = id
-			end
-			table.sort(self.zone_names[key])
-			for index, name in pairs(self.zone_names[key]) do
-				self.zone_data[key][index] = name_data[name]
 			end
 		end
+	end
+	for id, area in pairs(areas) do
+		local parent = area.parentMapID
+		if not parents[id] and zones[parent] and area.name and area.name ~= "" then
+			zones[parent][id], parents[id] = area.name, parent
 		end
-
-	data = nil
+	end
+	for _, list in pairs(zones) do
+		local names = {}
+		for id, name in pairs(list) do
+			if names[name] then
+				local other = names[name]
+				list[other] = name.." ("..other..")"
+				list[id] = name.." ("..id..")"
+			else
+				names[name] = id
+			end
+		end
+	end
+	local order = sortNames(groups)
+	for _, entry in ipairs(categories) do
+		local key, label = entry[1], entry[2]
+		local list = {}
+		for _, id in ipairs(data[key]) do
+			local info = C_Map.GetMapInfo(id)
+			if info and info.mapType == 4 and info.name and info.name ~= "" then
+				list[id], parents[id] = info.name, key
+			end
+		end
+		if next(list) then
+			groups[key], zones[key] = label, list
+			order[#order+1] = key
+		end
+	end
+	self.groups, self.zones, self.parents = groups, zones, parents
+	self.continentDropDown:SetList(groups, order)
 end
 
 local function scaleFix(widget)
-	widget.pullout.frame:SetScale(Mapster.db.profile.scale)
+	widget.pullout.frame:SetScale(WorldMapFrame:GetScale())
+end
+
+local function makeSelector(anchor, width, callback)
+	local widget = AceGUI:Create("Dropdown")
+	widget.frame:SetParent(WorldMapFrame)
+	widget.frame:SetFrameLevel(WorldMapFrame.ScrollContainer:GetFrameLevel() + 20)
+	Mapster:RegisterMapControl(widget.frame)
+	widget:SetWidth(width)
+	widget:SetPulloutWidth(270)
+	widget:SetPoint("BOTTOMLEFT", WorldMapFrame.ScrollContainer, "BOTTOMLEFT", anchor, 4)
+	widget:SetCallback("OnValueChanged", callback)
+	widget:SetCallback("OnOpened", scaleFix)
+	return widget
+end
+
+function Maps:MapAvailable(map)
+	if not map or map ~= WorldMapFrame then return end
+	if not self.continentDropDown then
+		self.continentDropDown = makeSelector(8, 193, self.ContinentSelectionChanged)
+		self.zoneDropDown = makeSelector(204, 242, self.ZoneSelectionChanged)
+		self:BuildLists()
+	end
+	self:BorderVisibilityChanged(not Mapster.elementsHidden)
+	self:UpdateMap(map)
 end
 
 function Maps:OnEnable()
-	if not self.continentDropDown then
-		self.continentDropDown = AceGUI:Create("Dropdown")
-		self.continentDropDown.frame:SetParent(WorldMapFrame)
-		self.continentDropDown.frame:Show()
-		self.continentDropDown:SetWidth(150)
-		self.continentDropDown:SetPulloutWidth(200)
-		self.continentDropDown:SetPoint("TOPRIGHT", WorldMapPositioningGuide, "TOP", -65, -21)
-		self.continentDropDown:SetLabel(CONTINENT)
-		self.continentDropDown:SetCallback("OnValueChanged", self.ContinentSelectionChanged)
-		self.continentDropDown:SetCallback("OnOpened", scaleFix)
-
-		self.zoneDropDown = AceGUI:Create("Dropdown")
-		self.zoneDropDown.frame:SetParent(WorldMapFrame)
-		self.zoneDropDown.frame:Show()
-		self.zoneDropDown:SetWidth(150)
-		self.zoneDropDown:SetPulloutWidth(200)
-		self.zoneDropDown:SetPoint("TOPLEFT", WorldMapPositioningGuide, "TOP", -55, -21)
-		self.zoneDropDown:SetLabel(ZONE)
-		self.zoneDropDown:SetCallback("OnValueChanged", self.ZoneSelectionChanged)
-		self.zoneDropDown:SetCallback("OnOpened", scaleFix)
-	end
-
-	self:UpdateMapsize(Mapster.miniMap)
-	
-	self:SecureHook("SetMapZoom")
-	self:SecureHook("SetMapToCurrentZone", "SetMapZoom")
-	self:SecureHook("SetMapByID", "SetMapZoom")
-	self:SecureHook("ZoomOut", "SetMapZoom")
-	self:SecureHook("WorldMapContinentsDropDown_Update", "UpdateContinents")
-	self:SecureHook("WorldMapZoneDropDown_Update", "UpdateZones")
-
-	self:UpdateContinents()
-	self:UpdateZones()
+	self:MapAvailable(WorldMapFrame)
 end
 
 function Maps:OnDisable()
-	self:UnhookAll()
-	self.mapCont, self.mapZone = nil, nil
-	if not Mapster.miniMap then
-		WorldMapContinentDropDown:Show()
-		WorldMapZoneDropDown:Show()
-	end
-	self.continentDropDown.frame:Hide()
-	self.zoneDropDown.frame:Hide()
+	self:BorderVisibilityChanged(false)
 end
 
-function Maps:UpdateMapsize(mini)
-	WorldMapContinentDropDown:Hide()
-	WorldMapZoneDropDown:Hide()
+function Maps:BorderVisibilityChanged(visible)
+	if not self.continentDropDown then return end
+	for _, widget in ipairs({self.continentDropDown, self.zoneDropDown}) do
+		if not visible then widget.pullout:Close() end
+		widget.frame:SetShown(visible)
+	end
+end
 
-	if mini then
-		self.continentDropDown.frame:Hide()
-		self.zoneDropDown.frame:Hide()
+function Maps:ShowGroup(key)
+	local list = self.zones[key]
+	if self.mapCont ~= key or not self.initializedList then
+		self.mapCont, self.initializedList = key, true
+		self.zoneDropDown.pullout:Close()
+		self.zoneDropDown:SetList(list, list and sortNames(list))
+		self.zoneDropDown:SetDisabled(not list or not next(list))
+	end
+	self.continentDropDown:SetValue(key)
+	if not key then self.continentDropDown:SetText(CONTINENT) end
+end
+
+function Maps:UpdateMap(map)
+	if map ~= WorldMapFrame or not self.continentDropDown then return end
+	local id = map:GetMapID()
+	if self.currentID == id and self.initialized then return end
+	self.currentID, self.initialized = id, true
+	local key = self.parents[id] or (self.groups[id] and id)
+	self:ShowGroup(key)
+	if self.parents[id] then
+		self.zoneDropDown:SetValue(id)
 	else
-		self.continentDropDown.frame:Show()
-		self.zoneDropDown.frame:Show()
-	end
-end
-
-function Maps:GetZoneData()
-	return self.zone_data[self.mapCont][self.mapZone]
-end
-
-function Maps:UpdateContinents()
-	self.continentDropDown:SetList({GetMapContinents()})
-
---	self.continentDropDown:AddItem("instances|classic",   L["Classic Instances"])
---	self.continentDropDown:AddItem("raids|classic",       L["Classic Raids"])
---	self.continentDropDown:AddItem("instances|bc",        L["Burning Crusade Instances"])
---	self.continentDropDown:AddItem("raids|bc",            L["Burning Crusade Raids"])
-	self.continentDropDown:AddItem("instances|wrath",     L["Wrath Instances"])
-	self.continentDropDown:AddItem("raids|wrath",         L["Wrath Raids"])
-	self.continentDropDown:AddItem("bgs|all",             L["Battlegrounds"])
-
-	self:UpdateCurrentContinent()
-end
-
-function Maps:UpdateCurrentContinent()
-	if self.mapCont then
-		self.continentDropDown:SetValue(self.mapCont)
-	elseif (GetCurrentMapContinent() == WORLDMAP_WORLD_ID) or (GetCurrentMapContinent() == WORLDMAP_COSMIC_ID) then
-		self.continentDropDown:SetValue(0)
-	else
-		self.continentDropDown:SetValue(GetCurrentMapContinent())
-	end
-end
-
-do
-	local defaultZoneCache = setmetatable({}, {__index = function(t, k)
-		rawset(t, k, {GetMapZones(k)})
-		return t[k]
-	end})
-
-	function Maps:UpdateZones()
-		if not self.mapCont then
-			self.zoneDropDown:SetList(defaultZoneCache[GetCurrentMapContinent()])
-		else
-			self.zoneDropDown:SetList(self.zone_names[self.mapCont])
-		end
-
-		if self.mapCont then
-			if self.mapZone then
-				self.zoneDropDown:SetValue(self.mapZone)
-		else
-				self.zoneDropDown:SetValue(0)
-		end
-		elseif (GetCurrentMapContinent() == WORLDMAP_WORLD_ID) or (GetCurrentMapContinent() == WORLDMAP_COSMIC_ID) then
-			self.zoneDropDown:SetValue(0)
-		else
-			self.zoneDropDown:SetValue(GetCurrentMapZone())
-		end
+		self.zoneDropDown:SetValue(nil)
+		self.zoneDropDown:SetText(ZONE)
 	end
 end
 
 function Maps.ContinentSelectionChanged(widget, event, value)
-	Maps.mapCont, Maps.mapZone = nil, nil
-	if tonumber(value) then
-		SetMapZoom(value)
-	else
-		Maps.mapCont = value
-		zoomOverride = true
-		SetMapZoom(-1)
-		zoomOverride = nil
-	end
+	if not Maps.groups[value] then return end
+	Maps:ShowGroup(value)
+	Maps.zoneDropDown:SetValue(nil)
+	Maps.zoneDropDown:SetText(ZONE)
+	if type(value) == "number" then WorldMapFrame:SetMapID(value) end
 end
 
 function Maps.ZoneSelectionChanged(widget, event, value)
-	if Maps.mapCont then
-		Maps.mapZone = value
-		zoomOverride = true
-		SetMapByID(Maps:GetZoneData())
-		zoomOverride = nil
-	else
-		Maps.mapZone = nil
-		SetMapZoom(GetCurrentMapContinent(), value)
-	end
-end
-
-function Maps:SetMapZoom()
-	if not zoomOverride and self.mapCont then
-		self.mapCont, self.mapZone = nil, nil
-		Maps:UpdateCurrentContinent()
-		Maps:UpdateZones()
+	local zones = Maps.zones[Maps.mapCont]
+	if zones and zones[value] then
+		WorldMapFrame:SetMapID(value)
+		Maps.zoneDropDown:SetValue(value)
 	end
 end

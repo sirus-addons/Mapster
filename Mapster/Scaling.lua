@@ -28,18 +28,31 @@ function Scale:OnInitialize()
 	self:SetEnabledState(Mapster:GetModuleEnabled(MODNAME))
 end
 
+local function stopScaling(frame)
+	if not Mapster.scaling then return end
+	Mapster.scaling = nil
+	frame:SetScript("OnUpdate", nil)
+	LibWindow.SavePosition(WorldMapFrame)
+	Mapster:ScheduleLayout()
+end
+
 function Scale:OnEnable()
+	self:MapAvailable(WorldMapFrame)
+end
+
+function Scale:MapAvailable(map)
+	if not map or map ~= WorldMapFrame then return end
 	if not scaler then
-		scaler = WorldMapPositioningGuide:CreateTexture(nil, "OVERLAY")
-		scaler:SetWidth(20)
-		scaler:SetHeight(20)
-		self:UpdateMapsize(Mapster.miniMap)
+		mousetracker = CreateFrame("Frame", nil, map)
+		mousetracker:SetFrameLevel(map.BorderFrame:GetFrameLevel() + 8)
+		mousetracker:SetSize(20, 20)
+		Mapster:RegisterMapControl(mousetracker)
+		scaler = mousetracker:CreateTexture(nil, "OVERLAY")
+		scaler:SetAllPoints(mousetracker)
 		scaler:SetTexture([[Interface\BUTTONS\UI-AutoCastableOverlay]])
 		scaler:SetTexCoord(0.619, 0.760, 0.612, 0.762)
 		scaler:SetDesaturated(true)
 
-		mousetracker = CreateFrame("Frame", nil, WorldMapPositioningGuide)
-		mousetracker:SetAllPoints(scaler)
 		mousetracker:EnableMouse(true)
 		mousetracker:SetScript("OnEnter", function()
 			scaler:SetDesaturated(false)
@@ -47,26 +60,31 @@ function Scale:OnEnable()
 		mousetracker:SetScript("OnLeave", function()
 			scaler:SetDesaturated(true)
 		end)
-		mousetracker:SetScript("OnMouseUp", function(t)
-			LibWindow.SavePosition(WorldMapFrame)
-			t:SetScript("OnUpdate", nil)
-			t:SetAllPoints(scaler)
-			Mapster:ShowBlobs()
-		end)
-		mousetracker:SetScript("OnMouseDown",function(t)
-			Mapster:HideBlobs()
+		mousetracker:SetScript("OnMouseUp", stopScaling)
+		mousetracker:SetScript("OnHide", stopScaling)
+		mousetracker:SetScript("OnMouseDown", function(t, button)
+			if button ~= "LeftButton" or InCombatLockdown() or Mapster.moving then return end
 			SOS.left, SOS.top = WorldMapFrame:GetLeft(), WorldMapFrame:GetTop()
 			SOS.scale = WorldMapFrame:GetScale()
 			SOS.x, SOS.y = SOS.left, SOS.top-(UIParent:GetHeight()/SOS.scale)
 			SOS.EFscale = WorldMapFrame:GetEffectiveScale()
 			SOS.dist = GetScaleDistance()
+			if SOS.dist < 1 then return end
+			Mapster.scaling = true
 			t:SetScript("OnUpdate", OnUpdate)
-			t:SetAllPoints(UIParent)
 		end)
-		tinsert(Mapster.elementsToHide, scaler)
 	end
+	self:UpdateMapsize()
 	scaler:Show()
-	mousetracker:Show()
+	mousetracker:SetShown(not Mapster.elementsHidden)
+end
+
+function Scale:UpdateMapsize()
+	if not mousetracker or Mapster.scaling then return end
+	local map = WorldMapFrame
+	local inset = map:IsMinimized() and not map:IsSidePanelShown() and 37 or 1
+	mousetracker:ClearAllPoints()
+	mousetracker:SetPoint("BOTTOMRIGHT", map, "BOTTOMRIGHT", -2, inset)
 end
 
 function Scale:OnDisable()
@@ -84,16 +102,15 @@ function GetScaleDistance() -- distance from cursor to TopLeft :)
 	x = x/scale - left
 	y = top - y/scale
 
-	return sqrt(x*x+y*y)
+	return math.sqrt(x*x+y*y)
 end
 
 function OnUpdate(self)
-	local scale = GetScaleDistance()/SOS.dist*SOS.scale
-	if scale < .2 then -- clamp min and max scale
-		scale = .2
-	elseif scale > 1.5 then 
-		scale = 1.5
+	if InCombatLockdown() or not IsMouseButtonDown("LeftButton") then
+		stopScaling(self)
+		return
 	end
+	local scale = math.max(0.1, math.min(2, GetScaleDistance() / SOS.dist * SOS.scale))
 	WorldMapFrame:SetScale(scale)
 
 	local s = SOS.scale/WorldMapFrame:GetScale()
@@ -103,24 +120,6 @@ function OnUpdate(self)
 	WorldMapFrame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", x, y)
 end
 
-function Scale:UpdateMapsize(mini)
-	if not scaler then return end
-	-- map was minimized, fix display position
-	if mini then
-		if Mapster.bordersVisible then
-			scaler:SetPoint("BOTTOMRIGHT", -23, -12)
-		else
-			scaler:SetPoint("BOTTOMRIGHT", -26, 16)
-		end
-	else
-		if Mapster.bordersVisible then
-			scaler:SetPoint("BOTTOMRIGHT", -4, 4)
-		else
-			-- TODO
-		end
-	end
-end
-
-function Scale:BorderVisibilityChanged()
-	self:UpdateMapsize(Mapster.miniMap)
+function Scale:BorderVisibilityChanged(visible)
+	if mousetracker and not Mapster.scaling then mousetracker:SetShown(visible) end
 end

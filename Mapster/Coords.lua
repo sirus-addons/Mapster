@@ -9,9 +9,7 @@ local L = LibStub("AceLocale-3.0"):GetLocale("Mapster")
 local MODNAME = "Coords"
 local Coords = Mapster:NewModule(MODNAME)
 
-local GetCursorPosition = GetCursorPosition
-local GetPlayerMapPosition = GetPlayerMapPosition
-local WorldMapDetailFrame = WorldMapDetailFrame
+local nativeCoords, originalAlpha
 local display, cursortext, playertext
 local texttemplate, text = "%%s: %%.%df, %%.%df"
 
@@ -88,45 +86,52 @@ function Coords:OnInitialize()
 end
 
 function Coords:OnEnable()
+	self:MapAvailable(WorldMapFrame)
+end
+
+function Coords:MapAvailable(map)
+	if not map or map ~= WorldMapFrame then return end
 	if not display then
 		display = CreateFrame("Frame", "Mapster_CoordsFrame", WorldMapFrame)
-
+		display:SetSize(430, 20)
+		display:SetPoint("BOTTOM", map.ScrollContainer, "BOTTOM", 0, 34)
+		display:SetFrameLevel(map.ScrollContainer:GetFrameLevel() + 21)
+		Mapster:RegisterMapControl(display)
 		cursortext = display:CreateFontString(nil, "ARTWORK", "GameFontNormal")
 		playertext = display:CreateFontString(nil, "ARTWORK", "GameFontNormal")
 	end
-	self:UpdateMapsize(Mapster.miniMap)
-	display:SetScript("OnUpdate", OnUpdate)
-	if Mapster.bordersVisible then
-		display:Show()
-	else
-		display:Hide()
+	for _, overlay in ipairs(map.overlayFrames or {}) do
+		if overlay.PlayerCoords and overlay.CursorCoords then
+			if not nativeCoords then nativeCoords, originalAlpha = overlay, overlay:GetAlpha() end
+			overlay:SetAlpha(0)
+			break
+		end
 	end
+	cursortext:SetPoint("LEFT", display, "CENTER", 8, 0)
+	playertext:SetPoint("RIGHT", display, "CENTER", -8, 0)
+	display:SetScript("OnUpdate", OnUpdate)
+	display:SetShown(not Mapster.elementsHidden)
 
 	self:Refresh()
 end
 
 function Coords:OnDisable()
-	display:SetScript("OnUpdate", nil)
-	display:Hide()
+	if display then
+		display:SetScript("OnUpdate", nil)
+		display:Hide()
+	end
+	if nativeCoords then
+		nativeCoords:SetAlpha(originalAlpha)
+		nativeCoords = nil
+	end
 end
 
 function Coords:Refresh()
 	db = self.db.profile
 	if not self:IsEnabled() then return end
 
-	local acc = tonumber(db.accuracy) or 1
+	local acc = math.max(0, math.min(2, math.floor(tonumber(db.accuracy) or 1)))
 	text = texttemplate:format(acc, acc)
-end
-
-function Coords:UpdateMapsize(mini)
-	-- map was minimized, fix display position
-	if mini then
-		cursortext:SetPoint("BOTTOMLEFT", WorldMapPositioningGuide, "BOTTOM", 15, -2)
-		playertext:SetPoint("BOTTOMRIGHT", WorldMapPositioningGuide, "BOTTOM", -30, -2)
-	else
-		cursortext:SetPoint("BOTTOMLEFT", WorldMapPositioningGuide, "BOTTOM", 50, 10)
-		playertext:SetPoint("BOTTOMRIGHT", WorldMapPositioningGuide, "BOTTOM", -50, 10)
-	end
 end
 
 function Coords:BorderVisibilityChanged(visible)
@@ -139,14 +144,10 @@ function Coords:BorderVisibilityChanged(visible)
 end
 
 function MouseXY()
-	local left, top = WorldMapDetailFrame:GetLeft(), WorldMapDetailFrame:GetTop()
-	local width, height = WorldMapDetailFrame:GetWidth(), WorldMapDetailFrame:GetHeight()
-	local scale = WorldMapDetailFrame:GetEffectiveScale()
-
-	local x, y = GetCursorPosition()
-	local cx = (x/scale - left) / width
-	local cy = (top - y/scale) / height
-
+	local scroll = WorldMapFrame.ScrollContainer
+	if not scroll:IsMouseOver() then return end
+	local cx, cy = scroll:GetNormalizedCursorPosition()
+	if not cx or not cy then return end
 	if cx < 0 or cx > 1 or cy < 0 or cy > 1 then
 		return
 	end
@@ -155,9 +156,15 @@ function MouseXY()
 end
 
 local cursor, player = L["Cursor"], L["Player"]
-function OnUpdate()
+function OnUpdate(frame, elapsed)
+	frame.elapsed = (frame.elapsed or 0) + elapsed
+	if frame.elapsed < 0.05 then return end
+	frame.elapsed = 0
+	local mapID = WorldMapFrame:GetMapID()
 	local cx, cy = MouseXY()
-	local px, py = GetPlayerMapPosition("player")
+	local position = mapID and C_Map.GetPlayerMapPosition(mapID, "player")
+	local px, py
+	if position then px, py = position:GetXY() end
 
 	if cx then
 		cursortext:SetFormattedText(text, cursor, 100 * cx, 100 * cy)
@@ -165,7 +172,7 @@ function OnUpdate()
 		cursortext:SetText("")
 	end
 
-	if not px or px == 0 then
+	if not px or not py or (px == 0 and py == 0) or px < 0 or py < 0 or px > 1 or py > 1 then
 		playertext:SetText("")
 	else
 		playertext:SetFormattedText(text, player, 100 * px, 100 * py)

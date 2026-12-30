@@ -138,7 +138,6 @@ local function getOptions()
 							type = "toggle",
 							name = L["Hide Border"],
 							desc = L["Hide the borders of the big map."],
-							disabled = true,
 						},
 						mini_hideBorder = {
 							order = 32,
@@ -172,7 +171,7 @@ end
 
 local function optFunc() 
 	-- open the profiles tab before, so the menu expands
-	InterfaceOptionsFrame_OpenToCategory(Mapster.optionsFrames.Profiles)
+	if not SettingsPanel then InterfaceOptionsFrame_OpenToCategory(Mapster.optionsFrames.Profiles) end
 	InterfaceOptionsFrame_OpenToCategory(Mapster.optionsFrames.Mapster)
 	InterfaceOptionsFrame:Raise()
 end
@@ -202,7 +201,8 @@ function Mapster:SetupMapButton()
 	self.optionsButton:SetHeight(18)
 	self.optionsButton:SetText("Mapster")
 	self.optionsButton:ClearAllPoints()
-	self.optionsButton:SetPoint("TOPRIGHT", WorldMapPositioningGuide, "TOPRIGHT", -43, -2)
+	self.optionsButton:SetPoint("TOPRIGHT", WorldMapFrame, "TOPRIGHT", -72, -3)
+	self.optionsButton:SetFrameLevel(WorldMapFrame.BorderFrame:GetFrameLevel() + 6)
 
 	if self.db.profile.hideMapButton then
 		self.optionsButton:Hide()
